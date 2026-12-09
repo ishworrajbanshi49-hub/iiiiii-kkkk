@@ -1,0 +1,240 @@
+{
+  "entities": {
+    "UserActivity": {
+      "title": "UserActivity",
+      "description": "Tracks registered customer profiles and latest sign-up or login activity.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the user."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Display name of the player."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "User email or Gmail address."
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["Gmail", "Facebook", "Email/Password"],
+          "maxLength": 30,
+          "description": "Authentication provider used."
+        },
+        "lastAction": {
+          "type": "string",
+          "enum": ["Sign Up", "Login"],
+          "maxLength": 20,
+          "description": "Whether the latest activity was Sign Up or Login."
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Formatted timestamp string for UI display."
+        },
+        "lastLoginMs": {
+          "type": "number",
+          "description": "Epoch milliseconds for sorting login activity."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": ["uid", "name", "email", "provider", "lastAction", "lastLoginAt", "lastLoginMs", "updatedAt"]
+    },
+    "TopUpOrder": {
+      "title": "TopUpOrder",
+      "description": "Customer top-up order for Free Fire Diamonds or PUBG Mobile UC with eSewa payment receipt.",
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 20,
+          "pattern": "^ORD-[0-9]{6}$",
+          "description": "Human-readable order code."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the customer."
+        },
+        "customerEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Customer email address."
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Customer display name."
+        },
+        "game": {
+          "type": "string",
+          "enum": ["Free Fire", "PUBG Mobile"],
+          "maxLength": 30,
+          "description": "Selected game title."
+        },
+        "packageName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Selected diamond or UC package name."
+        },
+        "price": {
+          "type": "number",
+          "description": "Package price in NPR."
+        },
+        "playerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "In-game player UID."
+        },
+        "playerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "In-game player character name."
+        },
+        "screenshot": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 350000,
+          "description": "Compressed base64 data URL of eSewa payment screenshot."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Completed", "Rejected"],
+          "maxLength": 20,
+          "description": "Fulfillment status controlled by the store owner."
+        },
+        "createdAtLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Formatted order timestamp string."
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Epoch milliseconds for sorting."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "orderId",
+        "userId",
+        "customerEmail",
+        "customerName",
+        "game",
+        "packageName",
+        "price",
+        "playerUid",
+        "playerName",
+        "screenshot",
+        "status",
+        "createdAtLabel",
+        "createdAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StoreConfig": {
+      "title": "StoreConfig",
+      "description": "Storefront branding, contact information, and eSewa merchant details.",
+      "type": "object",
+      "properties": {
+        "siteName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Storefront display name."
+        },
+        "address": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Physical store address."
+        },
+        "esewaName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "eSewa account holder name."
+        },
+        "esewaNumber": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 20,
+          "description": "eSewa wallet ID / phone number."
+        },
+        "whatsapp": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 20,
+          "description": "WhatsApp support number."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Support email address."
+        },
+        "quote": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400,
+          "description": "Store tagline shown in the hero section."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["siteName", "address", "esewaName", "esewaNumber", "whatsapp", "email", "quote", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserActivity" },
+      "description": "Customer sign-up and login logs, readable only by the user themselves or the store owner."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/TopUpOrder" },
+      "description": "Top-up orders created by authenticated customers and reviewed/updated by the store owner."
+    },
+    "/settings/{docId}": {
+      "schema": { "$ref": "#/entities/StoreConfig" },
+      "description": "Publicly readable store configuration document writable only by the store owner."
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Remix Ishwor Free Fire Top Up Center",
+  "description": "Nepal\u0027s fast and trusted Free Fire Diamonds and PUBG Mobile UC UID top-up storefront with eSewa QR payment and Owner Control Panel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

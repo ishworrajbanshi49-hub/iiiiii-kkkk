@@ -1,0 +1,157 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Primitive Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'ishworrajbanshi49@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUserActivity(data) {
+      return data.keys().hasAll([
+          'uid', 'name', 'email', 'provider', 'lastAction', 'lastLoginAt', 'lastLoginMs', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'name', 'email', 'provider', 'lastAction', 'lastLoginAt', 'lastLoginMs', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.uid == request.auth.uid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.provider in ['Gmail', 'Facebook', 'Email/Password'] &&
+        data.lastAction in ['Sign Up', 'Login'] &&
+        data.lastLoginAt is string && data.lastLoginAt.size() >= 1 && data.lastLoginAt.size() <= 80 &&
+        data.lastLoginMs is number && data.lastLoginMs > 0 &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidTopUpOrder(data) {
+      return data.keys().hasAll([
+          'orderId', 'userId', 'customerEmail', 'customerName', 'game', 'packageName',
+          'price', 'playerUid', 'playerName', 'screenshot', 'status',
+          'createdAtLabel', 'createdAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orderId', 'userId', 'customerEmail', 'customerName', 'game', 'packageName',
+          'price', 'playerUid', 'playerName', 'screenshot', 'status',
+          'createdAtLabel', 'createdAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        data.orderId is string && data.orderId.size() >= 6 && data.orderId.size() <= 20 &&
+        data.orderId.matches('^ORD-[0-9]{6}$') &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.userId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.customerEmail is string && data.customerEmail.size() >= 3 && data.customerEmail.size() <= 254 &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+        data.game in ['Free Fire', 'PUBG Mobile'] &&
+        data.packageName is string && data.packageName.size() >= 1 && data.packageName.size() <= 100 &&
+        data.price is number && data.price > 0 && data.price <= 100000 &&
+        data.playerUid is string && data.playerUid.size() >= 1 && data.playerUid.size() <= 64 &&
+        data.playerName is string && data.playerName.size() >= 1 && data.playerName.size() <= 64 &&
+        data.screenshot is string && data.screenshot.size() >= 20 && data.screenshot.size() <= 350000 &&
+        data.status in ['Pending', 'Completed', 'Rejected'] &&
+        data.createdAtLabel is string && data.createdAtLabel.size() >= 1 && data.createdAtLabel.size() <= 80 &&
+        data.createdAtMs is number && data.createdAtMs > 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidStoreConfig(data) {
+      return data.keys().hasAll([
+          'siteName', 'address', 'esewaName', 'esewaNumber', 'whatsapp', 'email', 'quote', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'siteName', 'address', 'esewaName', 'esewaNumber', 'whatsapp', 'email', 'quote', 'updatedAt'
+        ]) &&
+        data.siteName is string && data.siteName.size() >= 1 && data.siteName.size() <= 100 &&
+        data.address is string && data.address.size() >= 1 && data.address.size() <= 160 &&
+        data.esewaName is string && data.esewaName.size() >= 1 && data.esewaName.size() <= 80 &&
+        data.esewaNumber is string && data.esewaNumber.size() >= 5 && data.esewaNumber.size() <= 20 &&
+        data.whatsapp is string && data.whatsapp.size() >= 5 && data.whatsapp.size() <= 20 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        data.quote is string && data.quote.size() >= 1 && data.quote.size() <= 400 &&
+        data.updatedAt == request.time;
+    }
+
+    // 4. Collection Match Blocks
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || existing().uid == request.auth.uid);
+      allow create: if isValidId(userId) && isVerifiedUser() && isOwner(userId) && isValidUserActivity(incoming());
+      allow update: if isValidId(userId) && isVerifiedUser() && isOwner(userId) && isValidUserActivity(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'email', 'provider', 'lastAction', 'lastLoginAt', 'lastLoginMs', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+      allow create: if isValidId(orderId) && isVerifiedUser() &&
+        isValidTopUpOrder(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'Pending' &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(orderId) && isAdmin() &&
+        isValidTopUpOrder(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().orderId == existing().orderId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    match /settings/{docId} {
+      allow get: if isValidId(docId) && docId == 'storeConfig';
+      allow list: if isAdmin();
+      allow create: if isValidId(docId) && docId == 'storeConfig' && isAdmin() && isValidStoreConfig(incoming());
+      allow update: if isValidId(docId) && docId == 'storeConfig' && isAdmin() && isValidStoreConfig(incoming());
+      allow delete: if isValidId(docId) && docId == 'storeConfig' && isAdmin();
+    }
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isOwner(adminId);
+      allow list, create, update, delete: if false;
+    }
+
+    match /test/{docId} {
+      allow get: if isValidId(docId) && docId == 'connection';
+      allow list, write: if false;
+    }
+  }
+}
