@@ -4,57 +4,69 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { type HandFrameResult, MediaPipeHandTracker } from '../vision/handTracker';
 import {
-  BATTERY_PARTS,
   buildBatteryModel,
+  buildGeneratorModel,
+  buildMotorModel,
   buildRouterModel,
   type BuiltModelResult,
+  getPartsForModel,
   type ModelId,
-  type PartDef,
-  ROUTER_PARTS
+  type PartDef
 } from '../three/batteryAndRouterModels';
 
 type GestureMode = 'summon' | 'rotate' | 'explode' | 'standby';
 
-interface ProjectedChip {
-  id: string;
-  label: string;
-  x: number;
-  y: number;
-}
-
 interface ModelMenuMeta {
   id: ModelId;
   title: string;
-  nepaliTitle: string;
-  subtitle: string;
-  partCount: number;
-  accent: string;
   defaultRotX: number;
   defaultRotY: number;
+}
+
+interface PendingPlacement {
+  modelId: ModelId;
+  clientX?: number;
+  clientY?: number;
+  startGrabbing?: boolean;
 }
 
 const MODEL_MENU: ModelMenuMeta[] = [
   {
     id: 'battery',
     title: '21700 Li-Ion Battery',
-    nepaliTitle: '२१७०० लि-आयन ब्याट्री',
-    subtitle: '5000mAh Cell · Cathode & Anode',
-    partCount: BATTERY_PARTS.length,
-    accent: '#f59e0b',
     defaultRotX: 0.14,
     defaultRotY: 0.4
   },
   {
     id: 'router',
     title: 'Wi-Fi 6E Router',
-    nepaliTitle: 'वाईफाई ६ई राउटर (भित्री भाग)',
-    subtitle: 'Low-Poly · Heatsink, SoC, PCB & RF',
-    partCount: ROUTER_PARTS.length,
-    accent: '#38bdf8',
     defaultRotX: 0.38,
     defaultRotY: 0.48
+  },
+  {
+    id: 'motor',
+    title: '3-Phase Induction Motor',
+    defaultRotX: 0.24,
+    defaultRotY: 0.62
+  },
+  {
+    id: 'generator',
+    title: 'AC Power Generator',
+    defaultRotX: 0.25,
+    defaultRotY: -0.52
   }
 ];
+
+function buildModelById(modelId: ModelId): BuiltModelResult {
+  if (modelId === 'router') return buildRouterModel();
+  if (modelId === 'motor') return buildMotorModel();
+  if (modelId === 'generator') return buildGeneratorModel();
+  return buildBatteryModel();
+}
+
+function isValidModelId(value: string): value is ModelId {
+  return value === 'battery' || value === 'router' || value === 'motor' || value === 'generator';
+}
 
 function createRadialShadowTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -74,6 +86,87 @@ function createRadialShadowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function ModelLogoIcon({ id, active, sizeClass = 'w-10 h-10' }: { id: ModelId; active: boolean; sizeClass?: string }) {
+  if (id === 'router') {
+    return (
+      <svg viewBox="0 0 40 40" className={`${sizeClass} shrink-0`} fill="none" aria-hidden="true">
+        <path
+          d="M13 11.5a9.8 9.8 0 0 1 14 0"
+          stroke={active ? '#38bdf8' : '#7dd3fc'}
+          strokeWidth="2.1"
+          strokeLinecap="round"
+        />
+        <path
+          d="M16.5 15a5 5 0 0 1 7 0"
+          stroke={active ? '#38bdf8' : '#7dd3fc'}
+          strokeWidth="2.1"
+          strokeLinecap="round"
+        />
+        <path
+          d="M9.5 23L7.5 11.5M15.5 23L14.5 14M24.5 23L25.5 14M30.5 23L32.5 11.5"
+          stroke="currentColor"
+          strokeWidth="2.1"
+          strokeLinecap="round"
+        />
+        <rect x="5" y="23" width="30" height="9.5" rx="2.5" stroke="currentColor" strokeWidth="2.1" />
+        <circle cx="11" cy="27.8" r="1.2" fill={active ? '#38bdf8' : '#94a3b8'} />
+        <circle cx="16" cy="27.8" r="1.2" fill={active ? '#38bdf8' : '#94a3b8'} />
+        <circle cx="21" cy="27.8" r="1.2" fill={active ? '#38bdf8' : '#94a3b8'} />
+        <rect x="26" y="26.8" width="5.5" height="2" rx="1" fill="currentColor" />
+      </svg>
+    );
+  }
+
+  if (id === 'motor') {
+    return (
+      <svg viewBox="0 0 40 40" className={`${sizeClass} shrink-0`} fill="none" aria-hidden="true">
+        {/* Top terminal box */}
+        <rect x="14" y="6.5" width="9" height="4.5" rx="1.2" stroke="currentColor" strokeWidth="2" />
+        {/* Finned motor stator body */}
+        <rect x="7" y="11" width="21" height="17" rx="3" stroke="currentColor" strokeWidth="2.1" />
+        <path d="M11 15.5H24M11 19.5H24M11 23.5H24" stroke={active ? '#38bdf8' : '#94a3b8'} strokeWidth="1.8" strokeLinecap="round" />
+        {/* End bell & rotating drive shaft */}
+        <path d="M28 14.5H31.5V24.5H28" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+        <path d="M31.5 19.5H37" stroke={active ? '#f59e0b' : 'currentColor'} strokeWidth="2.6" strokeLinecap="round" />
+        {/* Mounting feet */}
+        <path d="M10 28L8.5 33H14M25 28L26.5 33H21" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+
+  if (id === 'generator') {
+    return (
+      <svg viewBox="0 0 40 40" className={`${sizeClass} shrink-0`} fill="none" aria-hidden="true">
+        {/* Roll cage outer frame */}
+        <rect x="5" y="9" width="30" height="23" rx="3" stroke="currentColor" strokeWidth="2" />
+        {/* Top fuel tank */}
+        <rect x="9" y="11.5" width="18" height="4.5" rx="1.4" fill={active ? '#ef4444' : '#94a3b8'} />
+        {/* Engine + Alternator core */}
+        <rect x="8.5" y="18.5" width="12" height="10" rx="1.5" stroke="currentColor" strokeWidth="1.9" />
+        <circle cx="26.5" cy="23.5" r="4.8" stroke={active ? '#f59e0b' : 'currentColor'} strokeWidth="2" />
+        {/* AC Sine / Bolt inside alternator */}
+        <path
+          d="M27.2 20.6L24.8 23.8H26.8L25.9 26.5L28.3 23.2H26.4L27.2 20.6Z"
+          fill={active ? '#f59e0b' : '#cbd5e1'}
+        />
+        {/* Base mounts */}
+        <path d="M8 32V34.5M32 32V34.5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  return (
+    <svg viewBox="0 0 40 40" className={`${sizeClass} shrink-0`} fill="none" aria-hidden="true">
+      <rect x="16" y="4" width="8" height="3.5" rx="1.2" fill={active ? '#f59e0b' : '#cbd5e1'} />
+      <rect x="11.5" y="7.5" width="17" height="28" rx="3.2" stroke="currentColor" strokeWidth="2.1" />
+      <path
+        d="M21.2 13.5L16.2 22.2H19.8L18.6 29.5L23.8 20.5H20.2L21.2 13.5Z"
+        fill={active ? '#f59e0b' : '#94a3b8'}
+      />
+    </svg>
+  );
+}
+
 export function BatteryGestureLab() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -82,37 +175,43 @@ export function BatteryGestureLab() {
   const streamRef = useRef<MediaStream | null>(null);
   const cursorElRef = useRef<HTMLDivElement | null>(null);
   const latestHandRef = useRef<HandFrameResult | null>(null);
+  const pendingPlacementRef = useRef<PendingPlacement | null>(null);
   const handLoopTimerRef = useRef<number | null>(null);
   const menuCardRefs = useRef<Record<ModelId, HTMLButtonElement | null>>({
     battery: null,
-    router: null
+    router: null,
+    motor: null,
+    generator: null
   });
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeModel, setActiveModel] = useState<ModelId>('battery');
   const [hoveredMenuModel, setHoveredMenuModel] = useState<ModelId | null>(null);
+  const [heldMenuModel, setHeldMenuModel] = useState<ModelId | null>(null);
   const [draggingModelId, setDraggingModelId] = useState<ModelId | null>(null);
-  const [mode, setMode] = useState<GestureMode>('summon');
-  const [explodePct, setExplodePct] = useState(0);
-  const [shellVisible, setShellVisible] = useState(true);
-  const [selectedPartId, setSelectedPartId] = useState<string | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [camStatus, setCamStatus] = useState('Ready');
   const [cameraError, setCameraError] = useState<string | null>(null);
-  const [fingerCount, setFingerCount] = useState(0);
-  const [rotDeg, setRotDeg] = useState(23);
-  const [isGrabbing, setIsGrabbing] = useState(false);
-  const [cursorMeta, setCursorMeta] = useState<{ visible: boolean; grabbing: boolean }>({
+  const [cursorMeta, setCursorMeta] = useState<{
+    visible: boolean;
+    pinching: boolean;
+    holding: ModelId | null;
+    oneFinger: boolean;
+  }>({
     visible: false,
-    grabbing: false
+    pinching: false,
+    holding: null,
+    oneFinger: false
   });
-  const [chips, setChips] = useState<ProjectedChip[]>([]);
 
   const stateRef = useRef({
     activeModel: 'battery' as ModelId,
-    armedMenuModel: null as ModelId | null,
+    heldMenuModel: null as ModelId | null,
+    fistClearStreak: 0,
+    fiveFingerDropLatch: false,
+    pinchedButtonEl: null as HTMLButtonElement | null,
+    prevPinching: false,
     mode: 'summon' as GestureMode,
-    selectedPartId: null as string | null,
     targetExplode: 0,
     currentExplode: 0,
     targetScale: 1,
@@ -136,30 +235,40 @@ export function BatteryGestureLab() {
   });
 
   const sceneApiRef = useRef<{
-    selectModel: (modelId: ModelId, clientX?: number, clientY?: number) => void;
+    queueModelPlacement: (placement: PendingPlacement) => void;
     applyMode: (nextMode: GestureMode) => void;
     setOuterShellVisible: (visible: boolean) => void;
-    selectPart: (partId: string | null) => void;
     resetView: () => void;
     handleResize: () => void;
   } | null>(null);
 
   const uiSyncRef = useRef({
-    lastFingerCount: 0,
     lastHoveredMenu: null as ModelId | null,
+    lastHeldMenu: null as ModelId | null,
     lastCursorVisible: false,
-    lastCursorGrabbing: false,
-    lastExplodePct: 0
+    lastCursorPinching: false,
+    lastCursorHolding: null as ModelId | null,
+    lastCursorOneFinger: false
   });
 
-  const syncCursorMeta = useCallback((visible: boolean, grabbing: boolean) => {
-    const u = uiSyncRef.current;
-    if (visible !== u.lastCursorVisible || grabbing !== u.lastCursorGrabbing) {
-      u.lastCursorVisible = visible;
-      u.lastCursorGrabbing = grabbing;
-      setCursorMeta({ visible, grabbing });
-    }
-  }, []);
+  const syncCursorMeta = useCallback(
+    (visible: boolean, pinching: boolean, holding: ModelId | null, oneFinger: boolean) => {
+      const u = uiSyncRef.current;
+      if (
+        visible !== u.lastCursorVisible ||
+        pinching !== u.lastCursorPinching ||
+        holding !== u.lastCursorHolding ||
+        oneFinger !== u.lastCursorOneFinger
+      ) {
+        u.lastCursorVisible = visible;
+        u.lastCursorPinching = pinching;
+        u.lastCursorHolding = holding;
+        u.lastCursorOneFinger = oneFinger;
+        setCursorMeta({ visible, pinching, holding, oneFinger });
+      }
+    },
+    []
+  );
 
   const syncCursorPos = useCallback((x: number, y: number) => {
     if (cursorElRef.current) {
@@ -169,7 +278,8 @@ export function BatteryGestureLab() {
   }, []);
 
   // =========================================================================
-  // Dedicated Decoupled MediaPipe Hand Tracking Loop (Separate from WebGL)
+  // Dedicated Decoupled MediaPipe Hand Tracking Loop
+  // (1F Drag-Select on Logo -> 5F Push & Drop to Stage -> 2F Rotate -> 5F 3D View)
   // =========================================================================
   const stopHandLoop = useCallback(() => {
     if (handLoopTimerRef.current !== null) {
@@ -207,128 +317,186 @@ export function BatteryGestureLab() {
 
         if (!hand.handDetected) {
           s.isGrabbing = false;
-          s.armedMenuModel = null;
+          s.heldMenuModel = null;
+          s.fistClearStreak = 0;
+          s.fiveFingerDropLatch = false;
+          s.pinchedButtonEl = null;
+          s.prevPinching = false;
           s.lastHandX = null;
           s.lastHandY = null;
           s.lastHandRoll = null;
-          if (u.lastFingerCount !== 0) {
-            u.lastFingerCount = 0;
-            setFingerCount(0);
-          }
-          setIsGrabbing(false);
+
           if (u.lastHoveredMenu !== null) {
             u.lastHoveredMenu = null;
             setHoveredMenuModel(null);
           }
-          syncCursorMeta(false, false);
+          if (u.lastHeldMenu !== null) {
+            u.lastHeldMenu = null;
+            setHeldMenuModel(null);
+          }
+          syncCursorMeta(false, false, null, false);
         } else {
           const count = hand.fingerCount;
-          if (count !== u.lastFingerCount) {
-            u.lastFingerCount = count;
-            setFingerCount(count);
-          }
 
+          // Map hand tracking directly to webpage cursor coordinates
           const screenX = hand.cursorX * window.innerWidth;
           const screenY = hand.cursorY * window.innerHeight;
           syncCursorPos(screenX, screenY);
-          syncCursorMeta(count === 2, s.isGrabbing || s.armedMenuModel !== null);
 
-          if (count !== 2) {
-            s.armedMenuModel = null;
-            if (u.lastHoveredMenu !== null) {
-              u.lastHoveredMenu = null;
-              setHoveredMenuModel(null);
-            }
-          }
-
-          if (count === 0) {
-            if (s.mode !== 'standby') api?.applyMode('standby');
-          } else if (count === 2) {
-            if (s.mode !== 'summon') api?.applyMode('summon');
-
-            // Hit-test 2-finger hand cursor over 3D Model Menu cards
-            let menuHit: ModelId | null = null;
-            for (const meta of MODEL_MENU) {
-              const el = menuCardRefs.current[meta.id];
-              if (!el) continue;
-              const r = el.getBoundingClientRect();
-              if (screenX >= r.left && screenX <= r.right && screenY >= r.top && screenY <= r.bottom) {
-                menuHit = meta.id;
-                break;
-              }
-            }
-
-            if (menuHit) {
-              s.armedMenuModel = menuHit;
-              s.isGrabbing = false;
-              if (u.lastHoveredMenu !== menuHit) {
-                u.lastHoveredMenu = menuHit;
-                setHoveredMenuModel(menuHit);
-              }
-            } else {
-              if (u.lastHoveredMenu !== null) {
-                u.lastHoveredMenu = null;
-                setHoveredMenuModel(null);
-              }
-              if (s.armedMenuModel && mountEl) {
-                const canvasRect = mountEl.getBoundingClientRect();
-                const insideCanvas =
-                  screenX >= canvasRect.left &&
-                  screenX <= canvasRect.right &&
-                  screenY >= canvasRect.top &&
-                  screenY <= canvasRect.bottom;
-                if (insideCanvas) {
-                  const placedModel = s.armedMenuModel;
-                  s.armedMenuModel = null;
-                  api?.selectModel(placedModel, screenX, screenY);
-                  s.isGrabbing = true;
-                  setIsGrabbing(true);
-                }
-              }
-            }
-          } else if (count === 3) {
-            if (s.mode !== 'rotate') api?.applyMode('rotate');
-            if (s.lastHandX !== null && s.lastHandY !== null) {
-              s.targetRotY += (hand.palmX - s.lastHandX) * 6.8;
-              s.targetRotX = THREE.MathUtils.clamp(
-                s.targetRotX + (hand.palmY - s.lastHandY) * 4.5,
-                -1.25,
-                1.25
-              );
-            }
-            if (s.lastHandRoll !== null) {
-              let rollDelta = hand.handRoll - s.lastHandRoll;
-              if (rollDelta > Math.PI) rollDelta -= Math.PI * 2;
-              if (rollDelta < -Math.PI) rollDelta += Math.PI * 2;
-              s.targetRotZ = THREE.MathUtils.clamp(s.targetRotZ + rollDelta * 0.85, -0.9, 0.9);
-            }
-          } else if (count === 4 || count === 5) {
-            if (s.mode !== 'explode') api?.applyMode('explode');
-            const spread = THREE.MathUtils.clamp(
-              count === 4 ? 0.65 + hand.handOpenness * 0.3 : 0.72 + hand.handOpenness * 0.28,
-              0.6,
-              1.0
+          const hitEl = document.elementFromPoint(screenX, screenY);
+          if (hitEl) {
+            hitEl.dispatchEvent(
+              new MouseEvent('mousemove', {
+                bubbles: true,
+                cancelable: true,
+                clientX: screenX,
+                clientY: screenY
+              })
             );
-            s.targetExplode = spread;
-            const nextPct = Math.round(spread * 100);
-            if (nextPct !== u.lastExplodePct) {
-              u.lastExplodePct = nextPct;
-              setExplodePct(nextPct);
-            }
-            const wantShell = !(count === 5 && spread > 0.94);
-            if (wantShell !== s.shellVisible) {
-              api?.setOuterShellVisible(wantShell);
-            }
+          }
 
-            if (s.lastHandX !== null && s.lastHandY !== null) {
-              s.targetRotY += (hand.palmX - s.lastHandX) * 6.5;
-              s.targetRotX = THREE.MathUtils.clamp(
-                s.targetRotX + (hand.palmY - s.lastHandY) * 4.2,
-                -1.15,
-                1.15
-              );
+          // Hit-test the 4 logo cards (Battery, Router, Motor, Generator)
+          let menuHit: ModelId | null = null;
+          for (const meta of MODEL_MENU) {
+            const el = menuCardRefs.current[meta.id];
+            if (!el) continue;
+            const r = el.getBoundingClientRect();
+            if (
+              screenX >= r.left - 10 &&
+              screenX <= r.right + 10 &&
+              screenY >= r.top - 10 &&
+              screenY <= r.bottom + 10
+            ) {
+              menuHit = meta.id;
+              break;
             }
           }
+
+          if (u.lastHoveredMenu !== menuHit) {
+            u.lastHoveredMenu = menuHit;
+            setHoveredMenuModel(menuHit);
+          }
+
+          const pinchStarted = hand.isPinching && !s.prevPinching;
+          const pinchReleased = !hand.isPinching && s.prevPinching;
+          s.prevPinching = hand.isPinching;
+
+          // Support pinch click for MacBook Camera / Reset buttons
+          if (pinchStarted && !menuHit) {
+            s.pinchedButtonEl = (hitEl?.closest('button') as HTMLButtonElement | null) ?? null;
+          }
+          if (pinchReleased && s.pinchedButtonEl) {
+            const releaseBtn = hitEl?.closest('button') as HTMLButtonElement | null;
+            if (releaseBtn === s.pinchedButtonEl) {
+              releaseBtn.click();
+            }
+            s.pinchedButtonEl = null;
+          }
+
+          // Release 5-finger drop latch once user drops below 5 fingers
+          if (count !== 5) {
+            s.fiveFingerDropLatch = false;
+          }
+
+          // 1-Finger Drag-Select on Menu Logo
+          if (count === 1) {
+            s.fistClearStreak = 0;
+            if (menuHit) {
+              s.heldMenuModel = menuHit;
+            }
+            if (s.mode !== 'summon') api?.applyMode('summon');
+          } else if (count === 0) {
+            // Closed fist cancels held logo after a short confirmation streak
+            s.fistClearStreak += 1;
+            if (s.fistClearStreak >= 3) {
+              s.heldMenuModel = null;
+            }
+            if (!s.heldMenuModel && s.mode !== 'standby') {
+              api?.applyMode('standby');
+            }
+          } else if (count === 5) {
+            s.fistClearStreak = 0;
+
+            if (s.heldMenuModel) {
+              // 5-Finger Push & Drop onto Stage!
+              const modelToPlace = s.heldMenuModel;
+              s.heldMenuModel = null;
+              s.fiveFingerDropLatch = true;
+
+              const canvasRect = mountEl?.getBoundingClientRect();
+              const insideCanvas =
+                Boolean(canvasRect) &&
+                screenX >= (canvasRect as DOMRect).left &&
+                screenX <= (canvasRect as DOMRect).right &&
+                screenY >= (canvasRect as DOMRect).top &&
+                screenY <= (canvasRect as DOMRect).bottom;
+
+              api?.queueModelPlacement(
+                insideCanvas
+                  ? {
+                      modelId: modelToPlace,
+                      clientX: screenX,
+                      clientY: screenY,
+                      startGrabbing: false
+                    }
+                  : {
+                      modelId: modelToPlace,
+                      startGrabbing: false
+                    }
+              );
+            } else if (!s.fiveFingerDropLatch) {
+              // 5-Finger 3D Exploded View
+              if (s.mode !== 'explode') api?.applyMode('explode');
+              const spread = THREE.MathUtils.clamp(0.72 + hand.handOpenness * 0.28, 0.7, 1.0);
+              s.targetExplode = spread;
+              const wantShell = spread <= 0.94;
+              if (wantShell !== s.shellVisible) {
+                api?.setOuterShellVisible(wantShell);
+              }
+              if (s.lastHandX !== null && s.lastHandY !== null) {
+                s.targetRotY += (hand.palmX - s.lastHandX) * 6.2;
+                s.targetRotX = THREE.MathUtils.clamp(
+                  s.targetRotX + (hand.palmY - s.lastHandY) * 4.0,
+                  -1.15,
+                  1.15
+                );
+              }
+            }
+          } else if ((count === 2 || count === 3) && !s.heldMenuModel) {
+            // 2-Finger Rotate (maintained cleanly when not holding a menu logo)
+            s.fistClearStreak = 0;
+            if (!menuHit) {
+              if (s.mode !== 'rotate') api?.applyMode('rotate');
+              if (s.lastHandX !== null && s.lastHandY !== null) {
+                s.targetRotY += (hand.palmX - s.lastHandX) * 6.8;
+                s.targetRotX = THREE.MathUtils.clamp(
+                  s.targetRotX + (hand.palmY - s.lastHandY) * 4.5,
+                  -1.25,
+                  1.25
+                );
+              }
+              if (s.lastHandRoll !== null) {
+                let rollDelta = hand.handRoll - s.lastHandRoll;
+                if (rollDelta > Math.PI) rollDelta -= Math.PI * 2;
+                if (rollDelta < -Math.PI) rollDelta += Math.PI * 2;
+                s.targetRotZ = THREE.MathUtils.clamp(s.targetRotZ + rollDelta * 0.85, -0.9, 0.9);
+              }
+            }
+          } else {
+            s.fistClearStreak = 0;
+          }
+
+          if (u.lastHeldMenu !== s.heldMenuModel) {
+            u.lastHeldMenu = s.heldMenuModel;
+            setHeldMenuModel(s.heldMenuModel);
+          }
+
+          syncCursorMeta(
+            true,
+            hand.isPinching || Boolean(s.heldMenuModel),
+            s.heldMenuModel,
+            count === 1
+          );
 
           s.lastHandX = hand.palmX;
           s.lastHandY = hand.palmY;
@@ -343,7 +511,7 @@ export function BatteryGestureLab() {
   }, [stopHandLoop, syncCursorMeta, syncCursorPos]);
 
   // =========================================================================
-  // Dedicated Three.js Render Loop (Reads latestHandRef without calling MediaPipe)
+  // Dedicated Three.js Render Loop (Cleanly Disposes Old Model Before New One)
   // =========================================================================
   useEffect(() => {
     const mountEl = mountRef.current;
@@ -449,23 +617,17 @@ export function BatteryGestureLab() {
     subjectGroup.position.set(0, 0.1, 0);
     scene.add(subjectGroup);
 
-    // Keep only ONE active low-poly model in memory at a time to prevent memory overload
     let activeBuilt: BuiltModelResult = buildBatteryModel();
-    let activeDefs: PartDef[] = BATTERY_PARTS;
+    let activeDefs: PartDef[] = getPartsForModel('battery');
     subjectGroup.add(activeBuilt.group);
 
-    const clickRaycaster = new THREE.Raycaster();
-    clickRaycaster.layers.set(1);
-    const pointerNdc = new THREE.Vector2();
     const handRaycaster = new THREE.Raycaster();
     handRaycaster.layers.set(1);
     const _handNdc = new THREE.Vector2();
-    const _dragPlane = new THREE.Plane();
-    const _camDir = new THREE.Vector3();
     const _dragHit = new THREE.Vector3();
-    const _grabOffset = new THREE.Vector3();
-    const _projVec = new THREE.Vector3();
+    const _placeNormal = new THREE.Vector3();
     const _placePlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+    const _originPoint = new THREE.Vector3(0, 0.1, 0);
 
     const setOuterShellVisible = (visible: boolean) => {
       stateRef.current.shellVisible = visible;
@@ -474,41 +636,11 @@ export function BatteryGestureLab() {
           activeBuilt.partObjects[id].visible = visible;
         }
       }
-      setShellVisible(visible);
-    };
-
-    const selectPart = (partId: string | null) => {
-      stateRef.current.selectedPartId = partId;
-      setSelectedPartId(partId);
-      activeDefs.forEach((d) => {
-        const obj = activeBuilt.partObjects[d.id];
-        if (!obj) return;
-        obj.traverse((child) => {
-          if ((child as THREE.Mesh).isMesh) {
-            const mesh = child as THREE.Mesh;
-            const mat = mesh.material as THREE.MeshStandardMaterial;
-            if (mat && 'emissive' in mat) {
-              if (!mesh.userData.origMaterialCloned && d.id === partId) {
-                mesh.userData.origEmissiveHex = mat.emissive.getHex();
-                mesh.material = mat.clone();
-                mesh.userData.origMaterialCloned = true;
-              }
-              if (mesh.userData.origMaterialCloned) {
-                const origHex = (mesh.userData.origEmissiveHex as number | undefined) ?? 0x000000;
-                (mesh.material as THREE.MeshStandardMaterial).emissive.setHex(
-                  d.id === partId ? 0x254870 : origHex
-                );
-              }
-            }
-          }
-        });
-      });
     };
 
     const applyMode = (nextMode: GestureMode) => {
       const s = stateRef.current;
       s.mode = nextMode;
-      setMode(nextMode);
 
       if (nextMode === 'standby') {
         s.isGrabbing = false;
@@ -540,8 +672,6 @@ export function BatteryGestureLab() {
         s.targetPosZ = 0;
         s.targetExplode = 1.0;
       }
-      setIsGrabbing(s.isGrabbing);
-      setExplodePct(Math.round(s.targetExplode * 100));
     };
 
     const placeAtScreenCoords = (clientX: number, clientY: number) => {
@@ -552,8 +682,8 @@ export function BatteryGestureLab() {
         -((clientY - rect.top) / rect.height) * 2 + 1
       );
       handRaycaster.setFromCamera(_handNdc, camera);
-      camera.getWorldDirection(_camDir);
-      _placePlane.setFromNormalAndCoplanarPoint(_camDir.negate(), new THREE.Vector3(0, 0.1, 0));
+      camera.getWorldDirection(_placeNormal);
+      _placePlane.setFromNormalAndCoplanarPoint(_placeNormal.negate(), _originPoint);
       if (handRaycaster.ray.intersectPlane(_placePlane, _dragHit)) {
         stateRef.current.targetPosX = THREE.MathUtils.clamp(_dragHit.x, -3.2, 3.2);
         stateRef.current.targetPosY = THREE.MathUtils.clamp(_dragHit.y, -1.3, 1.8);
@@ -561,15 +691,18 @@ export function BatteryGestureLab() {
       }
     };
 
-    const selectModel = (modelId: ModelId, clientX?: number, clientY?: number) => {
+    // Executed inside Three.js render loop: removes & disposes previous model before placing new model
+    const commitModelPlacement = (placement: PendingPlacement) => {
       const s = stateRef.current;
+      const { modelId, clientX, clientY } = placement;
+
       if (s.activeModel !== modelId) {
-        selectPart(null);
         subjectGroup.remove(activeBuilt.group);
         activeBuilt.dispose();
+        subjectGroup.clear();
 
-        activeBuilt = modelId === 'router' ? buildRouterModel() : buildBatteryModel();
-        activeDefs = modelId === 'router' ? ROUTER_PARTS : BATTERY_PARTS;
+        activeBuilt = buildModelById(modelId);
+        activeDefs = getPartsForModel(modelId);
         subjectGroup.add(activeBuilt.group);
         s.activeModel = modelId;
         setActiveModel(modelId);
@@ -585,17 +718,25 @@ export function BatteryGestureLab() {
 
       setOuterShellVisible(true);
       s.targetScale = 1.0;
+      s.currentScale = 1.12;
+      s.targetExplode = 0;
+      s.mode = 'summon';
+      s.isGrabbing = false;
+
       if (typeof clientX === 'number' && typeof clientY === 'number') {
         placeAtScreenCoords(clientX, clientY);
-        s.targetExplode = 0;
-        s.mode = 'summon';
-        setMode('summon');
-        setExplodePct(0);
+        s.currentPosX = s.targetPosX;
+        s.currentPosY = s.targetPosY;
+        s.currentPosZ = s.targetPosZ;
       } else {
         s.targetPosX = 0;
         s.targetPosY = 0.1;
         s.targetPosZ = 0;
       }
+    };
+
+    const queueModelPlacement = (placement: PendingPlacement) => {
+      pendingPlacementRef.current = placement;
     };
 
     const resetView = () => {
@@ -605,15 +746,16 @@ export function BatteryGestureLab() {
       const s = stateRef.current;
       const meta = MODEL_MENU.find((m) => m.id === s.activeModel);
       s.isGrabbing = false;
-      s.armedMenuModel = null;
+      s.heldMenuModel = null;
+      s.fiveFingerDropLatch = false;
       s.targetPosX = 0;
       s.targetPosY = 0.1;
       s.targetPosZ = 0;
       s.targetRotX = meta?.defaultRotX ?? 0.14;
       s.targetRotY = meta?.defaultRotY ?? 0.4;
       s.targetRotZ = 0;
+      setHeldMenuModel(null);
       setOuterShellVisible(true);
-      selectPart(null);
       applyMode('summon');
     };
 
@@ -626,29 +768,13 @@ export function BatteryGestureLab() {
     };
 
     sceneApiRef.current = {
-      selectModel,
+      queueModelPlacement,
       applyMode,
       setOuterShellVisible,
-      selectPart,
       resetView,
       handleResize
     };
 
-    let pointerDownPos = { x: 0, y: 0 };
-    const onPointerDown = (e: PointerEvent) => {
-      pointerDownPos = { x: e.clientX, y: e.clientY };
-    };
-    const onPointerUp = (e: PointerEvent) => {
-      if (Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) > 6) return;
-      const rect = renderer.domElement.getBoundingClientRect();
-      pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-      clickRaycaster.setFromCamera(pointerNdc, camera);
-      const hits = clickRaycaster.intersectObjects(activeBuilt.raycastMeshes, false);
-      if (hits.length > 0 && hits[0].object.userData.partId) {
-        selectPart(hits[0].object.userData.partId as string);
-      }
-    };
     const onOrbitStart = () => {
       stateRef.current.userDraggingOrbit = true;
     };
@@ -656,8 +782,6 @@ export function BatteryGestureLab() {
       stateRef.current.userDraggingOrbit = false;
     };
 
-    renderer.domElement.addEventListener('pointerdown', onPointerDown);
-    renderer.domElement.addEventListener('pointerup', onPointerUp);
     controls.addEventListener('start', onOrbitStart);
     controls.addEventListener('end', onOrbitEnd);
     window.addEventListener('resize', handleResize);
@@ -665,9 +789,6 @@ export function BatteryGestureLab() {
     const clock = new THREE.Clock();
     let frameId = 0;
     let disposed = false;
-    let lastUiSyncAt = 0;
-    let lastRotDeg = 23;
-    let hadChipsVisible = false;
 
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
@@ -697,66 +818,23 @@ export function BatteryGestureLab() {
       if (disposed) return;
       const delta = Math.min(clock.getDelta(), 0.1);
       const elapsed = clock.getElapsedTime();
-      const nowMs = performance.now();
       const s = stateRef.current;
 
-      // Consume latest hand snapshot from decoupled tracking loop for 2-finger 3D raycast drag
-      const latestHand = latestHandRef.current;
-      if (s.cameraActive && latestHand?.handDetected && latestHand.fingerCount === 2 && !s.armedMenuModel) {
-        const canvasRect = mountEl.getBoundingClientRect();
-        const screenX = latestHand.cursorX * window.innerWidth;
-        const screenY = latestHand.cursorY * window.innerHeight;
-        const insideCanvas =
-          screenX >= canvasRect.left &&
-          screenX <= canvasRect.right &&
-          screenY >= canvasRect.top &&
-          screenY <= canvasRect.bottom;
-
-        if (insideCanvas) {
-          _handNdc.set(
-            ((screenX - canvasRect.left) / Math.max(1, canvasRect.width)) * 2 - 1,
-            -((screenY - canvasRect.top) / Math.max(1, canvasRect.height)) * 2 + 1
-          );
-          handRaycaster.setFromCamera(_handNdc, camera);
-
-          if (!s.isGrabbing) {
-            const hits = handRaycaster.intersectObjects(activeBuilt.raycastMeshes, false);
-            if (hits.length > 0) {
-              s.isGrabbing = true;
-              setIsGrabbing(true);
-              camera.getWorldDirection(_camDir);
-              _dragPlane.setFromNormalAndCoplanarPoint(_camDir.negate(), subjectGroup.position);
-              if (handRaycaster.ray.intersectPlane(_dragPlane, _dragHit)) {
-                _grabOffset.copy(subjectGroup.position).sub(_dragHit);
-              } else {
-                _grabOffset.set(0, 0, 0);
-              }
-            }
-          }
-
-          if (s.isGrabbing) {
-            camera.getWorldDirection(_camDir);
-            _dragPlane.setFromNormalAndCoplanarPoint(_camDir.negate(), subjectGroup.position);
-            if (handRaycaster.ray.intersectPlane(_dragPlane, _dragHit)) {
-              _dragHit.add(_grabOffset);
-              s.targetPosX = THREE.MathUtils.clamp(_dragHit.x, -3.2, 3.2);
-              s.targetPosY = THREE.MathUtils.clamp(_dragHit.y, -1.3, 1.8);
-              s.targetPosZ = THREE.MathUtils.clamp(_dragHit.z, -2.0, 2.0);
-            }
-          }
-        }
+      if (pendingPlacementRef.current) {
+        const queued = pendingPlacementRef.current;
+        pendingPlacementRef.current = null;
+        commitModelPlacement(queued);
       }
 
-      // Smooth Damping
       s.currentExplode = THREE.MathUtils.damp(s.currentExplode, s.targetExplode, 6.5, delta);
       s.currentScale = THREE.MathUtils.damp(s.currentScale, s.targetScale, 6.5, delta);
-      s.currentPosX = THREE.MathUtils.damp(s.currentPosX, s.targetPosX, 8.0, delta);
-      s.currentPosY = THREE.MathUtils.damp(s.currentPosY, s.targetPosY, 8.0, delta);
-      s.currentPosZ = THREE.MathUtils.damp(s.currentPosZ, s.targetPosZ, 8.0, delta);
+      s.currentPosX = THREE.MathUtils.damp(s.currentPosX, s.targetPosX, 9.0, delta);
+      s.currentPosY = THREE.MathUtils.damp(s.currentPosY, s.targetPosY, 9.0, delta);
+      s.currentPosZ = THREE.MathUtils.damp(s.currentPosZ, s.targetPosZ, 9.0, delta);
 
       subjectGroup.scale.setScalar(s.currentScale);
       subjectGroup.position.x = s.currentPosX;
-      subjectGroup.position.y = s.currentPosY + (s.isGrabbing ? 0 : Math.sin(elapsed * 1.4) * 0.04);
+      subjectGroup.position.y = s.currentPosY + Math.sin(elapsed * 1.4) * 0.04;
       subjectGroup.position.z = s.currentPosZ;
 
       shadowPlane.position.x = s.currentPosX;
@@ -770,11 +848,6 @@ export function BatteryGestureLab() {
       subjectGroup.rotation.x = THREE.MathUtils.damp(subjectGroup.rotation.x, s.targetRotX, 8.0, delta);
       subjectGroup.rotation.z = THREE.MathUtils.damp(subjectGroup.rotation.z, s.targetRotZ, 8.0, delta);
 
-      const stageW = mountEl.clientWidth;
-      const stageH = mountEl.clientHeight;
-      const showLabels = s.currentExplode > 0.35;
-      const nextChips: ProjectedChip[] = [];
-
       for (const def of activeDefs) {
         const obj = activeBuilt.partObjects[def.id];
         if (!obj) continue;
@@ -783,37 +856,12 @@ export function BatteryGestureLab() {
           def.basePos[1] + def.explodeOffset[1] * s.currentExplode,
           def.basePos[2] + def.explodeOffset[2] * s.currentExplode
         );
-        if (showLabels && obj.visible) {
-          obj.getWorldPosition(_projVec);
-          _projVec.project(camera);
-          if (_projVec.z < 1) {
-            nextChips.push({
-              id: def.id,
-              label: def.nepali,
-              x: (_projVec.x * 0.5 + 0.5) * stageW,
-              y: (-_projVec.y * 0.5 + 0.5) * stageH
-            });
-          }
-        }
       }
 
       activeBuilt.updateDynamic(elapsed, s.currentExplode);
 
       controls.update();
       renderer.render(scene, camera);
-
-      if (nowMs - lastUiSyncAt > 95) {
-        lastUiSyncAt = nowMs;
-        const nextDeg = Math.round(((THREE.MathUtils.radToDeg(subjectGroup.rotation.y) % 360) + 360) % 360);
-        if (nextDeg !== lastRotDeg) {
-          lastRotDeg = nextDeg;
-          setRotDeg(nextDeg);
-        }
-        if (nextChips.length > 0 || hadChipsVisible) {
-          hadChipsVisible = nextChips.length > 0;
-          setChips(nextChips);
-        }
-      }
 
       if (isSoftwareGl) {
         afterDraw(tick);
@@ -830,8 +878,6 @@ export function BatteryGestureLab() {
       window.clearTimeout(frameId);
       cancelAnimationFrame(frameId);
       window.removeEventListener('resize', handleResize);
-      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
-      renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       controls.removeEventListener('start', onOrbitStart);
       controls.removeEventListener('end', onOrbitEnd);
@@ -858,7 +904,11 @@ export function BatteryGestureLab() {
   const stopCamera = useCallback(() => {
     stateRef.current.cameraActive = false;
     stateRef.current.isGrabbing = false;
-    stateRef.current.armedMenuModel = null;
+    stateRef.current.heldMenuModel = null;
+    stateRef.current.fistClearStreak = 0;
+    stateRef.current.fiveFingerDropLatch = false;
+    stateRef.current.pinchedButtonEl = null;
+    stateRef.current.prevPinching = false;
     stateRef.current.lastHandX = null;
     stateRef.current.lastHandY = null;
     stateRef.current.lastHandRoll = null;
@@ -875,9 +925,9 @@ export function BatteryGestureLab() {
     trackerRef.current?.resetBuffers();
     setCameraActive(false);
     setCamStatus('Stopped');
-    setIsGrabbing(false);
+    setHeldMenuModel(null);
     setHoveredMenuModel(null);
-    syncCursorMeta(false, false);
+    syncCursorMeta(false, false, null, false);
   }, [stopHandLoop, syncCursorMeta]);
 
   const startCamera = useCallback(async () => {
@@ -949,48 +999,39 @@ export function BatteryGestureLab() {
     }
   };
 
-  const activeParts = activeModel === 'battery' ? BATTERY_PARTS : ROUTER_PARTS;
-  const activeMeta = MODEL_MENU.find((m) => m.id === activeModel) ?? MODEL_MENU[0];
-  const selectedDef = activeParts.find((p) => p.id === selectedPartId) ?? null;
-
-  const modeLabel =
-    mode === 'standby'
-      ? 'साइड स्ट्यान्डबाइ (0 औंला)'
-      : mode === 'summon'
-      ? isGrabbing
-        ? 'रेकास्ट पकड सक्रिय (2 औंला)'
-        : `${activeModel === 'router' ? 'राउटर' : 'ब्याट्री'} सक्रिय (2 औंला)`
-      : mode === 'rotate'
-      ? '3D रोटेट मोड (3 औंला)'
-      : '3D पार्ट पुर्जा भिजन (4–5 औंला)';
-
-  const modeSub =
-    mode === 'standby'
-      ? '२ औंला देखाउँदा मोडेल अगाडि आउँछ'
-      : mode === 'summon'
-      ? isGrabbing
-        ? 'हात सारेर 3D मोडेल यताउता सार्नुहोस्'
-        : '२ औंलाले मेनुबाट तान्नुहोस् वा मोडेल सार्नुहोस्'
-      : mode === 'rotate'
-      ? 'हात घुमाएर ३६०° रोटेट गर्नुहोस्'
-      : `सबै ${activeParts.length} वटै भित्री पार्ट पुर्जा खुलेका छन्`;
-
   return (
     <div className="flex flex-col md:flex-row w-screen h-screen overflow-hidden bg-[#0b0f17] text-slate-100 relative">
-      {/* Global 2-Finger Hand Raycast / Menu-Drag Cursor */}
+      {/* Webpage Hand-Tracked Cursor (1F Select Logo -> 5F Push & Drop) */}
       <div
         ref={cursorElRef}
-        className={`fixed -translate-x-1/2 -translate-y-1/2 w-6 h-6 rounded-full border-2 pointer-events-none z-50 transition-transform duration-75 ${
-          cursorMeta.visible ? 'block' : 'hidden'
-        } ${
-          cursorMeta.grabbing
-            ? 'border-amber-400 bg-amber-400/30 scale-125'
-            : 'border-sky-400 bg-sky-400/15'
+        className={`fixed -translate-x-1/2 -translate-y-1/2 pointer-events-none z-50 transition-transform duration-75 ${
+          cursorMeta.visible ? 'flex items-center gap-2' : 'hidden'
         }`}
         aria-hidden="true"
-      />
+      >
+        <span
+          className={`w-7 h-7 rounded-full border-2 flex items-center justify-center transition-transform ${
+            cursorMeta.holding
+              ? 'border-amber-400 bg-amber-400/35 scale-95'
+              : cursorMeta.oneFinger
+              ? 'border-sky-400 bg-sky-400/25 scale-105'
+              : 'border-sky-400/80 bg-sky-400/15 scale-100'
+          }`}
+        >
+          <span
+            className={`w-2 h-2 rounded-full ${
+              cursorMeta.holding ? 'bg-amber-300' : 'bg-sky-300'
+            }`}
+          />
+        </span>
+        {cursorMeta.holding && (
+          <span className="p-2 rounded-xl bg-[#111723] border border-amber-400 text-white flex items-center justify-center shadow-lg">
+            <ModelLogoIcon id={cursorMeta.holding} active sizeClass="w-8 h-8" />
+          </span>
+        )}
+      </div>
 
-      {/* Primary 3D WebGL Viewport */}
+      {/* Primary 3D WebGL Stage */}
       <main
         onDragOver={(e) => {
           e.preventDefault();
@@ -998,47 +1039,21 @@ export function BatteryGestureLab() {
         }}
         onDrop={(e) => {
           e.preventDefault();
-          const dropped = e.dataTransfer.getData('text/model-id') as ModelId | '';
-          const targetId = dropped === 'battery' || dropped === 'router' ? dropped : draggingModelId;
+          const dropped = e.dataTransfer.getData('text/model-id');
+          const targetId = isValidModelId(dropped) ? dropped : draggingModelId;
           if (targetId) {
-            sceneApiRef.current?.selectModel(targetId, e.clientX, e.clientY);
+            sceneApiRef.current?.queueModelPlacement({
+              modelId: targetId,
+              clientX: e.clientX,
+              clientY: e.clientY,
+              startGrabbing: false
+            });
           }
           setDraggingModelId(null);
         }}
         className="relative flex-1 min-w-0 h-[55vh] md:h-full bg-[radial-gradient(circle_at_48%_45%,#162032_0%,#0b0f17_72%)]"
       >
         <div ref={mountRef} className="absolute inset-0 w-full h-full" aria-label="3D Interactive Viewport" />
-
-        {/* Projected 3D Labels */}
-        <div className="absolute inset-0 pointer-events-none overflow-hidden z-10">
-          {chips.map((chip) => (
-            <button
-              key={chip.id}
-              type="button"
-              onClick={() => sceneApiRef.current?.selectPart(chip.id)}
-              style={{ left: `${chip.x}px`, top: `${chip.y}px` }}
-              className={`absolute -translate-x-1/2 -translate-y-1/2 pointer-events-auto px-2.5 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap border transition-colors ${
-                selectedPartId === chip.id
-                  ? 'bg-[#172030] border-amber-400 text-white'
-                  : 'bg-[#0b0f17] border-sky-400/35 text-slate-100 hover:border-amber-400'
-              }`}
-            >
-              {chip.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Top-Left Title */}
-        <header className="absolute top-5 left-6 z-10 pointer-events-none space-y-1">
-          <h1 className="font-display font-extrabold text-2xl sm:text-3xl tracking-wide text-slate-100 leading-none">
-            {activeMeta.title} · 3D Vision
-          </h1>
-          <div className="text-xs text-slate-400 flex flex-wrap items-center gap-2 tabular-nums">
-            <span>MacBook Hand Detection</span>
-            <span aria-hidden="true">·</span>
-            <span>2 औंला: पकड/सार · 3 औंला: रोटेट · 4–5 औंला: भित्री पार्ट पुर्जा</span>
-          </div>
-        </header>
 
         {sidebarCollapsed && (
           <button
@@ -1047,69 +1062,46 @@ export function BatteryGestureLab() {
               setSidebarCollapsed(false);
               setTimeout(() => sceneApiRef.current?.handleResize(), 200);
             }}
-            className="absolute top-5 right-5 z-30 bg-[#111723] border border-white/10 text-slate-100 rounded-lg px-3.5 py-2 text-xs font-semibold hover:border-white/25 whitespace-nowrap"
+            aria-label="Show Menu"
+            className="absolute top-5 right-5 z-30 bg-[#111723] border border-white/10 text-slate-100 rounded-lg p-2.5 hover:border-white/25"
           >
-            अप्सन देखाउनुहोस्
+            <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M4 7h16M4 12h16M4 17h16" strokeLinecap="round" />
+            </svg>
           </button>
-        )}
-
-        {/* Selected Part Inspector */}
-        {selectedDef && (
-          <section
-            aria-live="polite"
-            className="absolute bottom-6 left-6 z-20 max-w-[340px] bg-[#111723] border border-white/15 rounded-xl p-3.5 space-y-1.5"
-          >
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="text-sm font-bold text-slate-100">
-                {selectedDef.nepali} ({selectedDef.name})
-              </h2>
-              <button
-                type="button"
-                onClick={() => sceneApiRef.current?.selectPart(null)}
-                className="border border-white/10 text-slate-400 hover:text-white rounded px-2 py-0.5 text-[11px]"
-              >
-                बन्द
-              </button>
-            </div>
-            <p className="text-xs leading-relaxed text-slate-400">{selectedDef.desc}</p>
-            <div className="font-mono text-[11px] text-sky-400 tabular-nums">{selectedDef.spec}</div>
-          </section>
         )}
       </main>
 
-      {/* Side Options & MacBook Camera Hand Detection Rail */}
+      {/* Side Logo Menu & MacBook Camera Pane */}
       {!sidebarCollapsed && (
         <aside
-          aria-label="3D Models & Hand Gesture Options"
-          className="w-full md:w-[320px] shrink-0 h-[45vh] md:h-full bg-[#111723] border-t md:border-t-0 md:border-l border-white/10 flex flex-col z-20"
+          aria-label="Models & Camera"
+          className="w-full md:w-[300px] shrink-0 h-[45vh] md:h-full bg-[#111723] border-t md:border-t-0 md:border-l border-white/10 flex flex-col z-20"
         >
-          <div className="px-4 py-3.5 border-b border-white/10 flex items-center justify-between gap-2">
-            <h2 className="font-display font-bold text-lg tracking-wide text-slate-100">
-              Hand Control &amp; Options
-            </h2>
+          <div className="px-4 py-3 border-b border-white/10 flex items-center justify-end">
             <button
               type="button"
               onClick={() => {
                 setSidebarCollapsed(true);
                 setTimeout(() => sceneApiRef.current?.handleResize(), 200);
               }}
-              className="px-2.5 py-1 rounded-md border border-white/10 text-[11px] text-slate-400 hover:text-white"
+              aria-label="Hide Menu"
+              className="p-1.5 rounded-md border border-white/10 text-slate-400 hover:text-white"
             >
-              लुकाउनुहोस्
+              <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M18 6L6 18M6 6l12 12" strokeLinecap="round" />
+              </svg>
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
-            {/* 3D Models Menu (Low-Poly Battery & Wi-Fi Router) */}
-            <section className="space-y-2">
-              <div className="flex items-center justify-between text-xs font-semibold text-slate-400">
-                <span>3D मोडेल मेनु (Low-Poly)</span>
-                <span className="text-[11px] text-sky-400">Drag / Click</span>
-              </div>
-              <div className="grid grid-cols-1 gap-2">
+          <div className="flex-1 overflow-y-auto p-4 space-y-5">
+            {/* Icon-Only 4-Logo Grid (Battery, Router, Motor, Generator) */}
+            <section aria-label="3D Model Logos">
+              <div className="grid grid-cols-2 gap-3">
                 {MODEL_MENU.map((item) => {
                   const isActive = activeModel === item.id;
                   const isHovered = hoveredMenuModel === item.id;
+                  const isHeld = heldMenuModel === item.id;
                   return (
                     <button
                       key={item.id}
@@ -1118,43 +1110,38 @@ export function BatteryGestureLab() {
                       }}
                       type="button"
                       draggable
+                      aria-label={item.title}
+                      title={item.title}
                       onDragStart={(e) => {
                         setDraggingModelId(item.id);
                         e.dataTransfer.setData('text/model-id', item.id);
                         e.dataTransfer.effectAllowed = 'copy';
                       }}
                       onDragEnd={() => setDraggingModelId(null)}
-                      onClick={() => sceneApiRef.current?.selectModel(item.id)}
-                      className={`w-full text-left px-3 py-2.5 rounded-lg border flex items-center justify-between gap-2.5 transition-colors cursor-grab active:cursor-grabbing ${
-                        isHovered
+                      onClick={() =>
+                        sceneApiRef.current?.queueModelPlacement({
+                          modelId: item.id,
+                          startGrabbing: false
+                        })
+                      }
+                      className={`h-20 rounded-xl border flex items-center justify-center transition-colors cursor-grab active:cursor-grabbing ${
+                        isHeld
+                          ? 'border-amber-400 bg-amber-500/20 text-white'
+                          : isHovered
                           ? 'border-sky-400 bg-sky-500/15 text-white'
                           : isActive
                           ? 'border-amber-500 bg-amber-500/12 text-white'
                           : 'border-white/10 bg-[#172030] text-slate-200 hover:border-white/25'
                       }`}
                     >
-                      <span className="min-w-0">
-                        <span className="flex items-center gap-2 text-xs font-semibold">
-                          <span
-                            className="w-2 h-2 rounded-xs shrink-0"
-                            style={{ backgroundColor: item.accent }}
-                          />
-                          <span className="truncate">{item.nepaliTitle}</span>
-                        </span>
-                        <span className="block text-[11px] text-slate-400 mt-0.5 truncate">
-                          {item.subtitle}
-                        </span>
-                      </span>
-                      <span className="font-mono text-[11px] font-semibold text-slate-300 tabular-nums shrink-0">
-                        {item.partCount} Parts
-                      </span>
+                      <ModelLogoIcon id={item.id} active={isActive || isHovered || isHeld} sizeClass="w-11 h-11" />
                     </button>
                   );
                 })}
               </div>
             </section>
 
-            {/* MacBook Camera Sensor */}
+            {/* MacBook Camera Settings (Untouched) */}
             <section className="space-y-2.5">
               <div className="flex items-center justify-between text-xs font-semibold text-slate-400">
                 <span>MacBook क्यामेरा सेन्सर</span>
@@ -1173,11 +1160,6 @@ export function BatteryGestureLab() {
                   ref={handCanvasRef}
                   className="absolute inset-0 w-full h-full pointer-events-none"
                 />
-                {!cameraActive && (
-                  <div className="p-4 text-center text-xs text-slate-400 leading-relaxed">
-                    क्यामेरा सुरु गरी हात देखाउनुहोस् (2, 3 वा 4–5 औंला)
-                  </div>
-                )}
               </div>
 
               <button
@@ -1202,147 +1184,6 @@ export function BatteryGestureLab() {
                 </div>
               )}
             </section>
-
-            {/* Live Finger Telemetry */}
-            <section className="space-y-2">
-              <div className="flex items-center justify-between text-xs font-semibold text-slate-400">
-                <span>हातको सेन्स (Detected Fingers)</span>
-                <span className="font-mono text-[11px] tabular-nums">{rotDeg}°</span>
-              </div>
-              <div className="flex items-center justify-between px-3 py-2.5 bg-[#172030] border border-white/10 rounded-lg gap-3">
-                <div className="font-mono text-xl font-bold text-sky-400 tabular-nums">{fingerCount}</div>
-                <div className="text-right min-w-0">
-                  <div className="text-xs font-semibold text-slate-100 truncate">{modeLabel}</div>
-                  <div className="text-[11px] text-slate-400 truncate">{modeSub}</div>
-                </div>
-              </div>
-            </section>
-
-            {/* Finger Gesture Options */}
-            <section className="space-y-2">
-              <div className="text-xs font-semibold text-slate-400">अप्सनहरू (औंलाको संकेत)</div>
-              <div className="space-y-1.5">
-                {[
-                  {
-                    id: 'summon' as const,
-                    title: 'पकड र सार (Raycast Grab)',
-                    hint: '२ औंलाले मेनुबाट तान्नुहोस् वा मोडेल सार्नुहोस्',
-                    tag: '2 F'
-                  },
-                  {
-                    id: 'rotate' as const,
-                    title: '3D रोटेट गर्नुहोस् (Rotate)',
-                    hint: '३ औंला देखाई हात घुमाउँदा रोटेट हुन्छ',
-                    tag: '3 F'
-                  },
-                  {
-                    id: 'explode' as const,
-                    title: 'भित्री पार्ट पुर्जा 3D भिजन (Explode)',
-                    hint: '४–५ औंला खोल्दा सबै भित्री भाग देखिन्छन्',
-                    tag: '4–5 F'
-                  },
-                  {
-                    id: 'standby' as const,
-                    title: 'साइडमा राख्नुहोस् (Standby)',
-                    hint: 'मुठ्ठी (0 औंला) पार्दा साइडमा जान्छ',
-                    tag: '0 F'
-                  }
-                ].map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => sceneApiRef.current?.applyMode(opt.id)}
-                    className={`w-full text-left px-3 py-2.5 rounded-lg border flex items-center justify-between gap-2.5 transition-colors ${
-                      mode === opt.id
-                        ? 'border-amber-500 bg-amber-500/12 text-white'
-                        : 'border-white/10 bg-[#172030] text-slate-200 hover:border-white/25'
-                    }`}
-                  >
-                    <span>
-                      <span className="block text-xs font-semibold">{opt.title}</span>
-                      <span className="block text-[11px] text-slate-400 mt-0.5">{opt.hint}</span>
-                    </span>
-                    <span className="font-mono text-xs font-semibold text-amber-400 tabular-nums shrink-0">
-                      {opt.tag}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </section>
-
-            {/* Explode Slider & Shell Visibility */}
-            <section className="space-y-2.5">
-              <div className="flex items-center justify-between text-xs font-semibold text-slate-400">
-                <label htmlFor="explode-range">पार्ट पुर्जा दूरी (Explode Depth)</label>
-                <span className="font-mono text-[11px] tabular-nums">{explodePct}%</span>
-              </div>
-              <input
-                id="explode-range"
-                type="range"
-                min={0}
-                max={100}
-                value={explodePct}
-                onChange={(e) => {
-                  const pct = Number(e.target.value);
-                  setExplodePct(pct);
-                  stateRef.current.targetExplode = pct / 100;
-                  if (pct > 10) {
-                    stateRef.current.targetScale = 0.94;
-                    stateRef.current.targetPosX = 0;
-                  }
-                }}
-                className="w-full accent-amber-500 cursor-pointer"
-              />
-              <button
-                type="button"
-                onClick={() => sceneApiRef.current?.setOuterShellVisible(!shellVisible)}
-                className="w-full py-2 px-3 rounded-lg bg-[#172030] border border-white/10 hover:border-white/25 text-xs font-semibold text-slate-200"
-              >
-                {shellVisible
-                  ? 'बाहिरी खोल लुकाउनुहोस् (Shell: Visible)'
-                  : 'बाहिरी खोल देखाउनुहोस् (Shell: Hidden)'}
-              </button>
-            </section>
-
-            {/* Internal Components List */}
-            <section className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs font-semibold text-slate-400">
-                <span>
-                  {activeModel === 'router'
-                    ? 'राउटर भित्रका पार्ट पुर्जाहरू'
-                    : 'ब्याट्री भित्रका मुख्य पार्ट पुर्जाहरू'}
-                </span>
-                <span className="font-mono text-[11px] tabular-nums">{activeParts.length} Parts</span>
-              </div>
-              <div className="space-y-1">
-                {activeParts.map((part) => (
-                  <button
-                    key={part.id}
-                    type="button"
-                    onClick={() => {
-                      if (stateRef.current.targetExplode < 0.5) {
-                        sceneApiRef.current?.applyMode('explode');
-                      }
-                      sceneApiRef.current?.selectPart(part.id);
-                    }}
-                    className={`w-full px-2.5 py-1.5 rounded-md border text-xs text-left flex items-center justify-between gap-2 transition-colors ${
-                      selectedPartId === part.id
-                        ? 'bg-sky-500/10 border-sky-400/40 text-slate-100'
-                        : 'border-transparent text-slate-400 hover:bg-white/5 hover:text-slate-100'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <span
-                        className="w-2 h-2 rounded-xs shrink-0"
-                        style={{ backgroundColor: part.swatch }}
-                      />
-                      <span className="truncate">{part.name}</span>
-                    </span>
-                    <span className="text-[11px] text-slate-500">→</span>
-                  </button>
-                ))}
-              </div>
-            </section>
           </div>
 
           <div className="p-3 border-t border-white/10 flex gap-2">
@@ -1351,7 +1192,7 @@ export function BatteryGestureLab() {
               onClick={() => sceneApiRef.current?.resetView()}
               className="flex-1 py-2 px-3 rounded-lg bg-[#172030] border border-white/10 hover:border-white/25 text-xs font-semibold text-slate-200"
             >
-              रिसेट (Reset)
+              रिसेट
             </button>
             <button
               type="button"

@@ -12,6 +12,7 @@ export interface HandFrameResult {
   handDetected: boolean;
   fingerCount: number;
   gesture: GestureType;
+  isPinching: boolean;
   cursorX: number; // 0..1 mirrored viewport
   cursorY: number; // 0..1 viewport
   palmX: number;
@@ -29,6 +30,13 @@ const HAND_CONNECTIONS: Array<[number, number]> = [
   [5, 9], [9, 13], [13, 17]
 ];
 
+const FINGER_TRIPLES: Array<[number, number, number]> = [
+  [8, 6, 5],
+  [12, 10, 9],
+  [16, 14, 13],
+  [20, 18, 17]
+];
+
 const MODEL_TASK_URL =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 
@@ -44,6 +52,10 @@ export class MediaPipeHandTracker {
   private lastDetectMs = 0;
   private fingerHistory: number[] = [];
   private countsScratch = new Int32Array(6);
+  private smoothCursorX = 0.5;
+  private smoothCursorY = 0.5;
+  private hasSmoothCursor = false;
+  private pinchState = false;
 
   async init(): Promise<void> {
     if (this.landmarker) return;
@@ -94,11 +106,12 @@ export class MediaPipeHandTracker {
     this.lastVideoTime = -1;
     this.lastDetectMs = 0;
     this.fingerHistory = [];
+    this.hasSmoothCursor = false;
+    this.pinchState = false;
   }
 
   detectFrame(video: HTMLVideoElement, overlayCanvas: HTMLCanvasElement, nowMs: number): HandFrameResult | null {
     if (!this.landmarker || video.readyState < 2 || video.paused || video.ended) return null;
-    // Cap inference at ~28 Hz so camera playback & WebGL never contend for main-thread/GPU locks
     if (nowMs - this.lastDetectMs < 35) return null;
     if (video.currentTime === this.lastVideoTime) return null;
     this.lastVideoTime = video.currentTime;
@@ -116,21 +129,21 @@ export class MediaPipeHandTracker {
 
     if (!lm) {
       if (ctx) ctx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+      this.fingerHistory = [];
+      this.hasSmoothCursor = false;
+      this.pinchState = false;
       return {
         handDetected: false,
         fingerCount: 0,
         gesture: 'none',
-        cursorX: 0.5,
-        cursorY: 0.5,
+        isPinching: false,
+        cursorX: this.smoothCursorX,
+        cursorY: this.smoothCursorY,
         palmX: 0.5,
         palmY: 0.5,
         handRoll: 0,
         handOpenness: 0
       };
-    }
-
-    if (ctx) {
-      this.drawSkeleton(ctx, overlayCanvas.width, overlayCanvas.height, lm);
     }
 
     const wrist = lm[0];
@@ -144,13 +157,7 @@ export class MediaPipeHandTracker {
       rawCount += 1;
     }
 
-    const fingerTriples: Array<[number, number, number]> = [
-      [8, 6, 5],
-      [12, 10, 9],
-      [16, 14, 13],
-      [20, 18, 17]
-    ];
-    for (const [tip, pip, mcp] of fingerTriples) {
+    for (const [tip, pip, mcp] of FINGER_TRIPLES) {
       if (dist2d(lm[tip], wrist) > dist2d(lm[pip], wrist) * 1.09 && dist2d(lm[tip], lm[mcp]) > palmSize * 0.36) {
         rawCount += 1;
       }
@@ -179,6 +186,19 @@ export class MediaPipeHandTracker {
       (5 * palmSize);
     const handOpenness = Math.min(1, Math.max(0, (avgTipDist - 1.35) / 0.55));
 
+    const pinchDist = dist2d(lm[4], lm[8]);
+    if (this.pinchState) {
+      if (pinchDist > palmSize * 0.48) {
+        this.pinchState = false;
+      }
+    } else if (pinchDist < palmSize * 0.36) {
+      this.pinchState = true;
+    }
+
+    if (ctx) {
+      this.drawSkeleton(ctx, overlayCanvas.width, overlayCanvas.height, lm, this.pinchState);
+    }
+
     let gesture: GestureType = 'none';
     if (fingerCount === 1) gesture = 'one_finger';
     else if (fingerCount === 2) gesture = 'two_fingers';
@@ -186,10 +206,26 @@ export class MediaPipeHandTracker {
     else if (fingerCount === 4) gesture = 'four_fingers';
     else if (fingerCount === 5) gesture = 'five_fingers';
 
-    const cursorX =
-      gesture === 'two_fingers' ? 1 - (lm[8].x + lm[12].x) * 0.5 : 1 - lm[9].x;
-    const cursorY =
-      gesture === 'two_fingers' ? (lm[8].y + lm[12].y) * 0.5 : lm[9].y;
+    const rawCursorX = this.pinchState
+      ? 1 - (lm[4].x + lm[8].x) * 0.5
+      : 1 - lm[8].x;
+    const rawCursorY = this.pinchState
+      ? (lm[4].y + lm[8].y) * 0.5
+      : lm[8].y;
+
+    // Edge-padded mapping so the right-side menu & viewport corners are effortless to reach
+    const mappedX = Math.min(1, Math.max(0, (rawCursorX - 0.06) / 0.88));
+    const mappedY = Math.min(1, Math.max(0, (rawCursorY - 0.06) / 0.88));
+
+    if (!this.hasSmoothCursor) {
+      this.smoothCursorX = mappedX;
+      this.smoothCursorY = mappedY;
+      this.hasSmoothCursor = true;
+    } else {
+      const alpha = 0.42;
+      this.smoothCursorX += (mappedX - this.smoothCursorX) * alpha;
+      this.smoothCursorY += (mappedY - this.smoothCursorY) * alpha;
+    }
 
     const palmX = 1 - lm[9].x;
     const palmY = lm[9].y;
@@ -199,8 +235,9 @@ export class MediaPipeHandTracker {
       handDetected: true,
       fingerCount,
       gesture,
-      cursorX: Math.min(1, Math.max(0, cursorX)),
-      cursorY: Math.min(1, Math.max(0, cursorY)),
+      isPinching: this.pinchState,
+      cursorX: this.smoothCursorX,
+      cursorY: this.smoothCursorY,
       palmX,
       palmY,
       handRoll,
@@ -212,11 +249,12 @@ export class MediaPipeHandTracker {
     ctx: CanvasRenderingContext2D,
     width: number,
     height: number,
-    lm: NormalizedLandmark[]
+    lm: NormalizedLandmark[],
+    isPinching: boolean
   ): void {
     ctx.clearRect(0, 0, width, height);
 
-    ctx.strokeStyle = '#38bdf8';
+    ctx.strokeStyle = isPinching ? '#f59e0b' : '#38bdf8';
     ctx.lineWidth = 2;
     for (const [a, b] of HAND_CONNECTIONS) {
       ctx.beginPath();
@@ -227,10 +265,20 @@ export class MediaPipeHandTracker {
 
     for (let i = 0; i < lm.length; i++) {
       const isTip = i === 4 || i === 8 || i === 12 || i === 16 || i === 20;
-      ctx.fillStyle = isTip ? '#f59e0b' : '#f8fafc';
+      ctx.fillStyle = isPinching && (i === 4 || i === 8) ? '#fbbf24' : isTip ? '#f59e0b' : '#f8fafc';
       ctx.beginPath();
       ctx.arc((1 - lm[i].x) * width, lm[i].y * height, isTip ? 4 : 2.5, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    if (isPinching) {
+      const px = (1 - (lm[4].x + lm[8].x) * 0.5) * width;
+      const py = ((lm[4].y + lm[8].y) * 0.5) * height;
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(px, py, 8, 0, Math.PI * 2);
+      ctx.stroke();
     }
   }
 
