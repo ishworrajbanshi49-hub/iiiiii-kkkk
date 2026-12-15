@@ -1,0 +1,2122 @@
+<!doctype html>
+<html lang="ne">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>3D Battery Hand-Gesture Lab — MacBook Camera Vision</title>
+    <meta
+      name="description"
+      content="Control a detailed 3D Lithium-Ion Battery with your MacBook webcam using hand gestures: 2 fingers to summon, 3 fingers to rotate, and 5 fingers for full 3D exploded parts vision."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+          "@mediapipe/tasks-vision": "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/vision_bundle.mjs"
+        }
+      }
+    </script>
+
+    <style>
+      :root {
+        --bg-canvas: #0b0f17;
+        --bg-surface: #111723;
+        --bg-elevated: #172030;
+        --border-hairline: rgba(255, 255, 255, 0.09);
+        --text-primary: #f1f5f9;
+        --text-secondary: #94a3b8;
+        --text-muted: #64748b;
+        --accent-amber: #f59e0b;
+        --accent-cyan: #38bdf8;
+        --accent-emerald: #10b981;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background-color: var(--bg-canvas);
+        color: var(--text-primary);
+        font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .app-shell {
+        display: flex;
+        width: 100vw;
+        height: 100vh;
+        position: relative;
+        overflow: hidden;
+      }
+
+      /* 3D Viewport Stage (Unobstructed Center) */
+      .viewport-stage {
+        position: relative;
+        flex: 1 1 auto;
+        min-width: 0;
+        height: 100%;
+        background: radial-gradient(circle at 48% 45%, #162032 0%, #0b0f17 72%);
+      }
+
+      #webgl-mount {
+        width: 100%;
+        height: 100%;
+        position: absolute;
+        inset: 0;
+      }
+
+      /* Live 2-Finger Raycast Cursor Reticle */
+      .hand-cursor {
+        position: absolute;
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        border: 2px solid var(--accent-cyan);
+        background: rgba(56, 189, 248, 0.14);
+        transform: translate(-50%, -50%);
+        pointer-events: none;
+        z-index: 18;
+        opacity: 0;
+        transition: opacity 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
+      }
+
+      .hand-cursor.is-visible {
+        opacity: 1;
+      }
+
+      .hand-cursor.is-grabbing {
+        border-color: var(--accent-amber);
+        background: rgba(245, 158, 11, 0.28);
+        transform: translate(-50%, -50%) scale(1.22);
+      }
+
+      /* Top-Left Clean Title Bar */
+      .stage-header {
+        position: absolute;
+        top: 20px;
+        left: 24px;
+        z-index: 15;
+        pointer-events: none;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .stage-title {
+        font-family: 'Barlow Condensed', sans-serif;
+        font-size: clamp(1.35rem, 2.2vw, 1.9rem);
+        font-weight: 800;
+        letter-spacing: 0.02em;
+        line-height: 1.05;
+        color: var(--text-primary);
+        margin: 0;
+      }
+
+      .stage-meta {
+        font-size: 12.5px;
+        color: var(--text-secondary);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Top-Left / Bottom-Left Selected Part Detail Card */
+      .part-inspector {
+        position: absolute;
+        bottom: 24px;
+        left: 24px;
+        z-index: 16;
+        max-width: 340px;
+        background: rgba(17, 23, 35, 0.94);
+        border: 1px solid var(--border-hairline);
+        border-radius: 12px;
+        padding: 14px 16px;
+        display: none;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .part-inspector.is-visible {
+        display: flex;
+      }
+
+      .part-inspector-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .part-inspector-title {
+        font-size: 14px;
+        font-weight: 700;
+        color: var(--text-primary);
+        margin: 0;
+      }
+
+      .part-inspector-close {
+        background: transparent;
+        border: 1px solid var(--border-hairline);
+        color: var(--text-secondary);
+        border-radius: 6px;
+        padding: 2px 8px;
+        font-size: 11px;
+        cursor: pointer;
+      }
+
+      .part-inspector-close:hover {
+        color: var(--text-primary);
+        border-color: rgba(255, 255, 255, 0.25);
+      }
+
+      .part-inspector-desc {
+        font-size: 12.5px;
+        line-height: 1.5;
+        color: var(--text-secondary);
+        margin: 0;
+      }
+
+      .part-inspector-spec {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 11px;
+        color: var(--accent-cyan);
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* 3D Projected Part Callouts */
+      .labels-layer {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        overflow: hidden;
+        z-index: 10;
+      }
+
+      .part-callout {
+        position: absolute;
+        transform: translate(-50%, -50%);
+        pointer-events: auto;
+        background: rgba(11, 15, 23, 0.9);
+        border: 1px solid rgba(56, 189, 248, 0.35);
+        color: var(--text-primary);
+        padding: 4px 9px;
+        border-radius: 6px;
+        font-size: 11px;
+        font-weight: 600;
+        white-space: nowrap;
+        cursor: pointer;
+        opacity: 0;
+        transition: opacity 0.2s ease, border-color 0.15s ease, background-color 0.15s ease;
+      }
+
+      .part-callout.is-active {
+        opacity: 1;
+      }
+
+      .part-callout:hover,
+      .part-callout.is-selected {
+        border-color: var(--accent-amber);
+        background: rgba(23, 32, 48, 0.98);
+        color: #fff;
+      }
+
+      /* Toggle Button When Sidebar Is Collapsed */
+      .sidebar-toggle-fab {
+        position: absolute;
+        top: 20px;
+        right: 20px;
+        z-index: 30;
+        background: var(--bg-surface);
+        border: 1px solid var(--border-hairline);
+        color: var(--text-primary);
+        border-radius: 8px;
+        padding: 9px 14px;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        display: none;
+        align-items: center;
+        gap: 6px;
+        white-space: nowrap;
+      }
+
+      .sidebar-toggle-fab.is-visible {
+        display: inline-flex;
+      }
+
+      /* Side Options & Webcam Control Rail */
+      .side-rail {
+        width: 312px;
+        flex-shrink: 0;
+        height: 100%;
+        background-color: var(--bg-surface);
+        border-left: 1px solid var(--border-hairline);
+        display: flex;
+        flex-direction: column;
+        z-index: 25;
+        transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+      }
+
+      .side-rail.is-collapsed {
+        position: absolute;
+        right: 0;
+        top: 0;
+        transform: translateX(100%);
+      }
+
+      .rail-header {
+        padding: 14px 16px;
+        border-bottom: 1px solid var(--border-hairline);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .rail-heading {
+        font-family: 'Barlow Condensed', sans-serif;
+        font-size: 18px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        margin: 0;
+      }
+
+      .rail-scroll {
+        flex: 1 1 auto;
+        overflow-y: auto;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+
+      .rail-section {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .rail-section-label {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--text-secondary);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      /* Webcam Preview Box */
+      .camera-frame {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 4 / 3;
+        background: #070a10;
+        border: 1px solid var(--border-hairline);
+        border-radius: 10px;
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      #webcam-video {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        transform: scaleX(-1);
+        display: none;
+      }
+
+      #webcam-video.is-live {
+        display: block;
+      }
+
+      #hand-overlay {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+
+      .camera-empty {
+        padding: 16px;
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        color: var(--text-secondary);
+        font-size: 12px;
+        line-height: 1.45;
+      }
+
+      .camera-empty.is-hidden {
+        display: none;
+      }
+
+      /* Buttons */
+      .btn {
+        font-family: inherit;
+        font-size: 12.5px;
+        font-weight: 600;
+        border-radius: 8px;
+        padding: 9px 14px;
+        cursor: pointer;
+        border: 1px solid transparent;
+        transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+        white-space: nowrap;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+      }
+
+      .btn:focus-visible,
+      input:focus-visible {
+        outline: 2px solid var(--accent-cyan);
+        outline-offset: 2px;
+      }
+
+      .btn-primary {
+        background: var(--accent-amber);
+        color: #0b0f17;
+      }
+
+      .btn-primary:hover {
+        background: #fbbf24;
+      }
+
+      .btn-secondary {
+        background: var(--bg-elevated);
+        color: var(--text-primary);
+        border-color: var(--border-hairline);
+      }
+
+      .btn-secondary:hover {
+        border-color: rgba(255, 255, 255, 0.22);
+      }
+
+      .btn-ghost {
+        background: transparent;
+        color: var(--text-secondary);
+        border-color: var(--border-hairline);
+        padding: 6px 10px;
+        font-size: 11.5px;
+      }
+
+      .btn-ghost:hover {
+        color: var(--text-primary);
+        border-color: rgba(255, 255, 255, 0.22);
+      }
+
+      /* Finger Detection Telemetry */
+      .gesture-readout {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 10px 12px;
+        background: var(--bg-elevated);
+        border: 1px solid var(--border-hairline);
+        border-radius: 9px;
+      }
+
+      .gesture-count {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 20px;
+        font-weight: 700;
+        color: var(--accent-cyan);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .gesture-state-text {
+        text-align: right;
+      }
+
+      .gesture-mode-name {
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--text-primary);
+      }
+
+      .gesture-mode-sub {
+        font-size: 11px;
+        color: var(--text-secondary);
+      }
+
+      /* Mode Option List */
+      .mode-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .mode-btn {
+        width: 100%;
+        text-align: left;
+        background: var(--bg-elevated);
+        border: 1px solid var(--border-hairline);
+        color: var(--text-primary);
+        border-radius: 9px;
+        padding: 10px 12px;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        transition: border-color 0.15s ease, background-color 0.15s ease;
+      }
+
+      .mode-btn:hover {
+        border-color: rgba(255, 255, 255, 0.22);
+      }
+
+      .mode-btn.is-active {
+        border-color: var(--accent-amber);
+        background: rgba(245, 158, 11, 0.12);
+      }
+
+      .mode-btn-title {
+        font-size: 12.5px;
+        font-weight: 600;
+        display: block;
+      }
+
+      .mode-btn-hint {
+        font-size: 11px;
+        color: var(--text-secondary);
+        display: block;
+        margin-top: 2px;
+      }
+
+      .mode-finger-num {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--accent-amber);
+        flex-shrink: 0;
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Range Slider */
+      .slider-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      input[type='range'] {
+        width: 100%;
+        accent-color: var(--accent-amber);
+        cursor: pointer;
+      }
+
+      /* Parts List */
+      .parts-list {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .part-row-btn {
+        width: 100%;
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: 7px;
+        padding: 7px 10px;
+        color: var(--text-secondary);
+        font-size: 12px;
+        text-align: left;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .part-row-btn:hover {
+        background: rgba(255, 255, 255, 0.04);
+        color: var(--text-primary);
+      }
+
+      .part-row-btn.is-selected {
+        background: rgba(56, 189, 248, 0.1);
+        border-color: rgba(56, 189, 248, 0.35);
+        color: var(--text-primary);
+      }
+
+      .part-swatch {
+        width: 8px;
+        height: 8px;
+        border-radius: 2px;
+        flex-shrink: 0;
+      }
+
+      .part-row-left {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .part-row-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .camera-error {
+        font-size: 11.5px;
+        line-height: 1.45;
+        color: #fca5a5;
+        background: rgba(239, 68, 68, 0.1);
+        border: 1px solid rgba(239, 68, 68, 0.3);
+        border-radius: 8px;
+        padding: 9px 10px;
+        display: none;
+      }
+
+      .camera-error.is-visible {
+        display: block;
+      }
+
+      .rail-footer {
+        padding: 12px 16px;
+        border-top: 1px solid var(--border-hairline);
+        display: flex;
+        gap: 8px;
+      }
+
+      .rail-footer .btn {
+        flex: 1;
+      }
+
+      @media (max-width: 860px) {
+        .app-shell {
+          flex-direction: column;
+        }
+        .viewport-stage {
+          height: 55vh;
+        }
+        .side-rail {
+          width: 100%;
+          height: 45vh;
+          border-left: none;
+          border-top: 1px solid var(--border-hairline);
+        }
+        .side-rail.is-collapsed {
+          transform: translateY(100%);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition: none !important;
+        }
+      }
+    </style>
+  </head>
+
+  <body>
+    <div class="app-shell">
+      <!-- Primary 3D WebGL Viewport -->
+      <main class="viewport-stage">
+        <div id="webgl-mount" aria-label="3D Battery Interactive Viewport"></div>
+        <div id="labels-layer" class="labels-layer"></div>
+        <div id="hand-cursor" class="hand-cursor" aria-hidden="true"></div>
+
+        <header class="stage-header">
+          <h1 class="stage-title">21700 Li-Ion 3D Vision</h1>
+          <div class="stage-meta">
+            <span>MacBook Hand Detection</span>
+            <span aria-hidden="true">·</span>
+            <span id="stage-status-text">2 औंला: रेकास्ट पकड/सार · 3 औंला: रोटेट · 5 औंला: एक्सप्लोड/खोल टगल</span>
+          </div>
+        </header>
+
+        <button id="show-sidebar-btn" type="button" class="sidebar-toggle-fab">
+          अप्सन देखाउनुहोस्
+        </button>
+
+        <!-- Selected Part Engineering Inspector -->
+        <section id="part-inspector" class="part-inspector" aria-live="polite">
+          <div class="part-inspector-head">
+            <h2 id="inspector-title" class="part-inspector-title">Part Name</h2>
+            <button id="inspector-close" type="button" class="part-inspector-close">बन्द</button>
+          </div>
+          <p id="inspector-desc" class="part-inspector-desc"></p>
+          <div id="inspector-spec" class="part-inspector-spec"></div>
+        </section>
+      </main>
+
+      <!-- Side Options & MacBook Camera Hand Detection Rail -->
+      <aside id="side-rail" class="side-rail" aria-label="Hand Gesture & Battery Options">
+        <div class="rail-header">
+          <h2 class="rail-heading">Hand Control &amp; Options</h2>
+          <button id="hide-sidebar-btn" type="button" class="btn btn-ghost">लुकाउनुहोस्</button>
+        </div>
+
+        <div class="rail-scroll">
+          <!-- MacBook Webcam Box -->
+          <section class="rail-section">
+            <div class="rail-section-label">
+              <span>MacBook क्यामेरा सेन्सर</span>
+              <span id="cam-status-label" style="font-family: 'JetBrains Mono', monospace; font-size: 11px;">Ready</span>
+            </div>
+
+            <div class="camera-frame">
+              <video id="webcam-video" autoplay playsinline muted></video>
+              <canvas id="hand-overlay"></canvas>
+              <div id="camera-empty" class="camera-empty">
+                <span>क्यामेरा सुरु गरी हात देखाउनुहोस् (2, 3 वा 5 औंला)</span>
+              </div>
+            </div>
+
+            <button id="camera-toggle-btn" type="button" class="btn btn-primary">
+              MacBook क्यामेरा अन गर्नुहोस्
+            </button>
+
+            <div id="camera-error" class="camera-error"></div>
+          </section>
+
+          <!-- Live Finger Telemetry -->
+          <section class="rail-section">
+            <div class="rail-section-label">
+              <span>हातको सेन्स (Detected Fingers)</span>
+              <span id="hand-tilt-readout" style="font-family: 'JetBrains Mono', monospace; font-size: 11px;">0°</span>
+            </div>
+            <div class="gesture-readout">
+              <div id="finger-count-display" class="gesture-count">0</div>
+              <div class="gesture-state-text">
+                <div id="gesture-mode-name" class="gesture-mode-name">स्ट्यान्डबाइ / तयार</div>
+                <div id="gesture-mode-sub" class="gesture-mode-sub">हात वा तलको अप्सन प्रयोग गर्नुहोस्</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Gesture Modes (Works both by Hand Camera & Manual Side Click) -->
+          <section class="rail-section">
+            <div class="rail-section-label">
+              <span>अप्सनहरू (औंलाको संकेत)</span>
+            </div>
+            <div class="mode-list">
+              <button type="button" class="mode-btn is-active" data-mode="summon">
+                <span>
+                  <span class="mode-btn-title">ब्याट्री पकड र सार (Raycast Grab)</span>
+                  <span class="mode-btn-hint">२ औंलाले रे-कास्ट गरी ब्याट्री समातेर सार्नुहोस्</span>
+                </span>
+                <span class="mode-finger-num">2 F</span>
+              </button>
+
+              <button type="button" class="mode-btn" data-mode="rotate">
+                <span>
+                  <span class="mode-btn-title">3D रोटेट गर्नुहोस् (Rotate)</span>
+                  <span class="mode-btn-hint">३ औंला देखाई हात घुमाउँदा रोटेट हुन्छ</span>
+                </span>
+                <span class="mode-finger-num">3 F</span>
+              </button>
+
+              <button type="button" class="mode-btn" data-mode="explode">
+                <span>
+                  <span class="mode-btn-title">पार्ट पुर्जा 3D भिजन (Explode)</span>
+                  <span class="mode-btn-hint">५ औंला खोल्दा एक्सप्लोड र बाहिरी खोल टगल हुन्छ</span>
+                </span>
+                <span class="mode-finger-num">5 F</span>
+              </button>
+
+              <button type="button" class="mode-btn" data-mode="standby">
+                <span>
+                  <span class="mode-btn-title">साइडमा राख्नुहोस् (Standby)</span>
+                  <span class="mode-btn-hint">मुठ्ठी (0 औंला) पार्दा साइडमा जान्छ</span>
+                </span>
+                <span class="mode-finger-num">0 F</span>
+              </button>
+            </div>
+          </section>
+
+          <!-- Manual Explode Slider & Outer Shell Mesh Visibility Toggle -->
+          <section class="rail-section">
+            <div class="rail-section-label">
+              <label for="explode-slider">पार्ट पुर्जा दूरी (Explode Depth)</label>
+              <span id="explode-pct" style="font-family: 'JetBrains Mono', monospace; font-size: 11px;">0%</span>
+            </div>
+            <div class="slider-wrap">
+              <input id="explode-slider" type="range" min="0" max="100" value="0" />
+            </div>
+            <button id="toggle-shell-btn" type="button" class="btn btn-secondary">
+              बाहिरी खोल लुकाउनुहोस् (Shell: Visible)
+            </button>
+          </section>
+
+          <!-- Internal Battery Components List -->
+          <section class="rail-section">
+            <div class="rail-section-label">
+              <span>ब्याट्री भित्रका मुख्य पार्ट पुर्जाहरू</span>
+              <span style="font-family: 'JetBrains Mono', monospace; font-size: 11px;">11 Parts</span>
+            </div>
+            <div id="parts-list" class="parts-list"></div>
+          </section>
+        </div>
+
+        <div class="rail-footer">
+          <button id="reset-view-btn" type="button" class="btn btn-secondary">रिसेट (Reset)</button>
+          <button id="download-html-btn" type="button" class="btn btn-secondary">HTML डाउनलोड</button>
+        </div>
+      </aside>
+    </div>
+
+    <script type="module">
+      import * as THREE from 'three';
+      import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+      import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+      import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
+
+      // =========================================================================
+      // 1. Software WebGL Guard & Renderer Initialization
+      // =========================================================================
+      const mountEl = document.getElementById('webgl-mount');
+      const labelsLayerEl = document.getElementById('labels-layer');
+
+      const isSoftwareGl = (() => {
+        try {
+          const probe = document.createElement('canvas').getContext('webgl2');
+          if (!probe) return true;
+          const ext = probe.getExtension('WEBGL_debug_renderer_info');
+          const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
+          const gpu = String(probe.getParameter(param) || '');
+          probe.getExtension('WEBGL_lose_context')?.loseContext();
+          return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+        } catch {
+          return true;
+        }
+      })();
+
+      const renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        powerPreference: 'high-performance',
+        preserveDrawingBuffer: true
+      });
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.15;
+      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(mountEl.clientWidth, mountEl.clientHeight);
+      renderer.shadowMap.enabled = !isSoftwareGl;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      mountEl.appendChild(renderer.domElement);
+
+      renderer.domElement.addEventListener('webglcontextlost', (e) => {
+        e.preventDefault();
+      });
+
+      // =========================================================================
+      // 2. Scene, Studio Lighting, Environment Map & Grounding
+      // =========================================================================
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x0b0f17);
+      scene.fog = new THREE.FogExp2(0x0b0f17, 0.032);
+
+      const camera = new THREE.PerspectiveCamera(
+        42,
+        Math.max(1, mountEl.clientWidth) / Math.max(1, mountEl.clientHeight),
+        0.1,
+        100
+      );
+      camera.position.set(4.8, 2.3, 6.2);
+
+      const controls = new OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = !isSoftwareGl;
+      controls.dampingFactor = 0.06;
+      controls.minDistance = 3.2;
+      controls.maxDistance = 14;
+      controls.target.set(0, 0.15, 0);
+
+      // Studio Reflections (RoomEnvironment)
+      const pmremGenerator = new THREE.PMREMGenerator(renderer);
+      scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+      pmremGenerator.dispose();
+
+      // 3-Point Warm/Cool Studio Rig
+      const hemiLight = new THREE.HemisphereLight(0x9ec5ff, 0x161b26, 0.9);
+      scene.add(hemiLight);
+
+      const keyLight = new THREE.DirectionalLight(0xfff1dc, 2.15);
+      keyLight.position.set(5, 8, 5);
+      if (!isSoftwareGl) {
+        keyLight.castShadow = true;
+        keyLight.shadow.mapSize.set(1024, 1024);
+        keyLight.shadow.camera.near = 1;
+        keyLight.shadow.camera.far = 24;
+        keyLight.shadow.camera.left = -5.5;
+        keyLight.shadow.camera.right = 5.5;
+        keyLight.shadow.camera.top = 5.5;
+        keyLight.shadow.camera.bottom = -5.5;
+        keyLight.shadow.bias = -0.0005;
+        keyLight.shadow.normalBias = 0.02;
+      }
+      scene.add(keyLight);
+
+      const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.4);
+      rimLight.position.set(-5, 3, -5);
+      scene.add(rimLight);
+
+      // Grounding Contact Shadow & Subtle Precision Turntable Base
+      function createRadialShadowTexture() {
+        const c = document.createElement('canvas');
+        c.width = 256;
+        c.height = 256;
+        const ctx = c.getContext('2d');
+        const grad = ctx.createRadialGradient(128, 128, 12, 128, 128, 126);
+        grad.addColorStop(0, 'rgba(0, 0, 0, 0.72)');
+        grad.addColorStop(0.55, 'rgba(0, 0, 0, 0.28)');
+        grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 256, 256);
+        const tex = new THREE.CanvasTexture(c);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        return tex;
+      }
+
+      const shadowPlane = new THREE.Mesh(
+        new THREE.PlaneGeometry(7.2, 7.2),
+        new THREE.MeshBasicMaterial({
+          map: createRadialShadowTexture(),
+          transparent: true,
+          depthWrite: false,
+          opacity: 0.65
+        })
+      );
+      shadowPlane.rotation.x = -Math.PI / 2;
+      shadowPlane.position.y = -2.36;
+      scene.add(shadowPlane);
+
+      const floorRing = new THREE.Mesh(
+        new THREE.RingGeometry(2.3, 2.34, 96),
+        new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.22,
+          side: THREE.DoubleSide
+        })
+      );
+      floorRing.rotation.x = -Math.PI / 2;
+      floorRing.position.y = -2.38;
+      scene.add(floorRing);
+
+      // =========================================================================
+      // 3. Procedural Textures & 11-Part 21700 Lithium-Ion Battery Model
+      // =========================================================================
+      function createBatterySleeveTexture() {
+        const c = document.createElement('canvas');
+        c.width = 1024;
+        c.height = 512;
+        const ctx = c.getContext('2d');
+
+        // Anodized dark graphite + amber racing band
+        const bgGrad = ctx.createLinearGradient(0, 0, 0, 512);
+        bgGrad.addColorStop(0, '#101827');
+        bgGrad.addColorStop(0.18, '#1e293b');
+        bgGrad.addColorStop(0.82, '#0f172a');
+        bgGrad.addColorStop(1, '#0b101b');
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, 1024, 512);
+
+        // Amber energy band
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(0, 92, 1024, 18);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(0, 412, 1024, 8);
+
+        // Brushed micro-lines
+        ctx.strokeStyle = 'rgba(255,255,255,0.03)';
+        ctx.lineWidth = 1;
+        for (let y = 0; y < 512; y += 3) {
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(1024, y);
+          ctx.stroke();
+        }
+
+        // Crisp Polarity & Cell Typography
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = 'bold 46px "Barlow Condensed", sans-serif';
+        ctx.fillText('VOLTCELL INR21700-50E', 64, 215);
+
+        ctx.fillStyle = '#f59e0b';
+        ctx.font = 'bold 28px "JetBrains Mono", monospace';
+        ctx.fillText('3.7V  ·  5000mAh  ·  18.5Wh  ·  LI-ION', 64, 268);
+
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '20px "Plus Jakarta Sans", sans-serif';
+        ctx.fillText('HIGH-DISCHARGE CYLINDRICAL POWER CELL', 64, 314);
+        ctx.fillText('NMC CATHODE · SILICON-GRAPHITE ANODE · PTC SAFETY', 64, 350);
+
+        // Plus & Minus polarity graphics
+        ctx.fillStyle = '#f59e0b';
+        ctx.font = 'bold 54px "JetBrains Mono", monospace';
+        ctx.fillText('+', 900, 74);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillText('−', 900, 472);
+
+        const tex = new THREE.CanvasTexture(c);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+        return tex;
+      }
+
+      // Procedural Spiral Ribbon Geometry for Jelly-Roll Electrodes
+      function createSpiralRibbonGeometry(innerR, outerR, turns, height, thickness) {
+        const steps = 160;
+        const shape = new THREE.Shape();
+        const outerPts = [];
+        const innerPts = [];
+
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps;
+          const angle = t * turns * Math.PI * 2;
+          const r = innerR + (outerR - innerR) * t;
+          outerPts.push(new THREE.Vector2(Math.cos(angle) * (r + thickness * 0.5), Math.sin(angle) * (r + thickness * 0.5)));
+          innerPts.push(new THREE.Vector2(Math.cos(angle) * (r - thickness * 0.5), Math.sin(angle) * (r - thickness * 0.5)));
+        }
+
+        shape.moveTo(outerPts[0].x, outerPts[0].y);
+        for (let i = 1; i < outerPts.length; i++) {
+          shape.lineTo(outerPts[i].x, outerPts[i].y);
+        }
+        for (let i = innerPts.length - 1; i >= 0; i--) {
+          shape.lineTo(innerPts[i].x, innerPts[i].y);
+        }
+        shape.closePath();
+
+        const geom = new THREE.ExtrudeGeometry(shape, {
+          depth: height,
+          bevelEnabled: false,
+          curveSegments: 1,
+          steps: 1
+        });
+        geom.rotateX(-Math.PI / 2);
+        geom.translate(0, -height / 2, 0);
+        geom.computeVertexNormals();
+        return geom;
+      }
+
+      const batteryGroup = new THREE.Group();
+      batteryGroup.position.set(0, 0.1, 0);
+      scene.add(batteryGroup);
+
+      const sleeveTexture = createBatterySleeveTexture();
+
+      // Materials (Calibrated PBR Roughness/Metalness Contrast)
+      const matSleeve = new THREE.MeshStandardMaterial({
+        map: sleeveTexture,
+        metalness: 0.48,
+        roughness: 0.34,
+        side: THREE.DoubleSide
+      });
+
+      const matNickel = new THREE.MeshStandardMaterial({
+        color: 0xd8dee9,
+        metalness: 0.94,
+        roughness: 0.16
+      });
+
+      const matCopper = new THREE.MeshStandardMaterial({
+        color: 0xd97745,
+        metalness: 0.92,
+        roughness: 0.2
+      });
+
+      const matCathode = new THREE.MeshStandardMaterial({
+        color: 0x263248,
+        metalness: 0.55,
+        roughness: 0.42
+      });
+
+      const matSeparator = new THREE.MeshPhysicalMaterial({
+        color: 0xdbeafe,
+        metalness: 0.02,
+        roughness: 0.25,
+        transparent: true,
+        opacity: isSoftwareGl ? 0.52 : 0.72,
+        transmission: isSoftwareGl ? 0 : 0.38,
+        thickness: 0.2,
+        ior: 1.46
+      });
+
+      const matGasket = new THREE.MeshStandardMaterial({
+        color: 0xd9482b,
+        metalness: 0.05,
+        roughness: 0.72
+      });
+
+      const matPhenolic = new THREE.MeshStandardMaterial({
+        color: 0x1e242e,
+        metalness: 0.08,
+        roughness: 0.78
+      });
+
+      const matPTC = new THREE.MeshStandardMaterial({
+        color: 0xe2e8f0,
+        metalness: 0.22,
+        roughness: 0.58
+      });
+
+      // Component Metadata & Mesh Registry
+      const partDefinitions = [
+        {
+          id: 'posCap',
+          name: 'Positive Terminal Cap (+)',
+          nepali: 'पोजिटिभ टर्मिनल क्याप (+)',
+          desc: 'Nickel-plated steel top button with laser-scored gas vent ports that release pressure safely under overload.',
+          spec: 'Nickel-Plated Steel · 0.35mm Vent Disc',
+          swatch: '#d8dee9',
+          basePos: new THREE.Vector3(0, 1.56, 0),
+          explodeOffset: new THREE.Vector3(0, 1.85, 0)
+        },
+        {
+          id: 'safetyDisc',
+          name: 'PTC & CID Safety Valve',
+          nepali: 'PTC र CID सेफ्टी भल्भ',
+          desc: 'Current Interrupt Device & Positive Temperature Coefficient ring that breaks the circuit during overheating.',
+          spec: 'Trip Temp: 85°C · Burst: 1.8 MPa',
+          swatch: '#e2e8f0',
+          basePos: new THREE.Vector3(0, 1.38, 0),
+          explodeOffset: new THREE.Vector3(0, 1.32, 0.35)
+        },
+        {
+          id: 'topGasket',
+          name: 'Insulating Sealing Gasket',
+          nepali: 'इन्सुलेटिङ ग्यास्केट रिङ',
+          desc: 'High-dielectric polypropylene crimp ring isolating the positive cap from the negative outer steel can.',
+          spec: 'Polypropylene · Dielectric > 25 kV/mm',
+          swatch: '#d9482b',
+          basePos: new THREE.Vector3(0, 1.24, 0),
+          explodeOffset: new THREE.Vector3(0, 0.85, -0.3)
+        },
+        {
+          id: 'shellLeft',
+          name: 'Outer Canister (Left Half)',
+          nepali: 'बाहिरी खोल (बायाँ भाग)',
+          desc: 'Deep-drawn nickel-plated steel housing wrapped in thermally conductive dielectric PVC sleeve.',
+          spec: '21.1mm OD × 70.2mm H · Steel Can',
+          swatch: '#f59e0b',
+          basePos: new THREE.Vector3(0, 0, 0),
+          explodeOffset: new THREE.Vector3(-1.75, 0, 0.25)
+        },
+        {
+          id: 'shellRight',
+          name: 'Outer Canister (Right Half)',
+          nepali: 'बाहिरी खोल (दायाँ भाग)',
+          desc: 'Paired cylindrical enclosure wall shielding internal jelly-roll cells against impact and moisture.',
+          spec: 'Wall Thickness: 0.28mm · IP67 Sealed',
+          swatch: '#38bdf8',
+          basePos: new THREE.Vector3(0, 0, 0),
+          explodeOffset: new THREE.Vector3(1.75, 0, -0.25)
+        },
+        {
+          id: 'cathodeRoll',
+          name: 'NMC Cathode Electrode',
+          nepali: 'क्याथोड पाता (NMC Foil)',
+          desc: 'Aluminum foil coated with Lithium Nickel Manganese Cobalt Oxide storing lithium ions at high voltage.',
+          spec: 'LiNi0.8Mn0.1Co0.1O2 · Al Current Collector',
+          swatch: '#475569',
+          basePos: new THREE.Vector3(0, 0, 0),
+          explodeOffset: new THREE.Vector3(-0.78, 0.15, 1.18)
+        },
+        {
+          id: 'separatorRoll',
+          name: 'Microporous Separator',
+          nepali: 'माइक्रोपोरस सेपरेटर फिल्म',
+          desc: '20-micron tri-layer PE/PP membrane permitting Li+ ion flow while preventing internal short circuits.',
+          spec: 'Porosity: 42% · Shutdown: 130°C',
+          swatch: '#bae6fd',
+          basePos: new THREE.Vector3(0, 0, 0),
+          explodeOffset: new THREE.Vector3(0.82, -0.1, 1.12)
+        },
+        {
+          id: 'anodeRoll',
+          name: 'Copper Foil Anode',
+          nepali: 'कपर एनोड पाता (Graphite)',
+          desc: 'Electrolytic copper ribbon coated with silicon-graphite matrix receiving lithium ions during charge.',
+          spec: '8μm Cu Foil · Silicon-Graphite Composite',
+          swatch: '#d97745',
+          basePos: new THREE.Vector3(0, 0, 0),
+          explodeOffset: new THREE.Vector3(0.0, 0.08, -1.28)
+        },
+        {
+          id: 'centerCore',
+          name: 'Center Mandrel Pin',
+          nepali: 'सेन्टर कोर म्यान्ड्रेल पिन',
+          desc: 'Hollow stainless steel core pin providing structural rigidity and vertical gas venting pathway.',
+          spec: '304 Stainless Tube · 3.2mm Bore',
+          swatch: '#94a3b8',
+          basePos: new THREE.Vector3(0, 0, 0),
+          explodeOffset: new THREE.Vector3(0, 0, 0)
+        },
+        {
+          id: 'bottomDisc',
+          name: 'Bottom Insulator & Tab',
+          nepali: 'तल्लो इन्सुलेटर र ट्याब',
+          desc: 'Phenolic bottom spacer paired with ultrasonic-welded nickel tab collecting negative current.',
+          spec: 'Spot-Welded Ni Tab · Low ESR',
+          swatch: '#334155',
+          basePos: new THREE.Vector3(0, -1.22, 0),
+          explodeOffset: new THREE.Vector3(0, -0.92, 0.25)
+        },
+        {
+          id: 'negBase',
+          name: 'Negative Base Plate (−)',
+          nepali: 'नेगेटिभ बेस प्लेट (−)',
+          desc: 'Crimped steel bottom terminal serving as the negative electrical contact and thermal heatsink.',
+          spec: 'Hardened Steel · Direct Ground Contact',
+          swatch: '#cbd5e1',
+          basePos: new THREE.Vector3(0, -1.42, 0),
+          explodeOffset: new THREE.Vector3(0, -1.55, 0)
+        }
+      ];
+
+      const partObjects = {};
+
+      // 1. Positive Cap (Lathe Profile)
+      const posCapGroup = new THREE.Group();
+      const capLathePts = [
+        new THREE.Vector2(0, 0.22),
+        new THREE.Vector2(0.32, 0.22),
+        new THREE.Vector2(0.36, 0.16),
+        new THREE.Vector2(0.36, 0.04),
+        new THREE.Vector2(0.68, 0.04),
+        new THREE.Vector2(0.7, 0),
+        new THREE.Vector2(0, 0)
+      ];
+      const capMesh = new THREE.Mesh(new THREE.LatheGeometry(capLathePts, 48), matNickel);
+      capMesh.castShadow = !isSoftwareGl;
+      posCapGroup.add(capMesh);
+      partObjects.posCap = posCapGroup;
+
+      // 2. PTC & CID Safety Assembly
+      const safetyGroup = new THREE.Group();
+      const ptcRing = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.66, 0.07, 48), matPTC);
+      const cidDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.09, 36), matCopper);
+      safetyGroup.add(ptcRing, cidDisc);
+      partObjects.safetyDisc = safetyGroup;
+
+      // 3. Top Gasket
+      const gasketGroup = new THREE.Group();
+      const gasketRing = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.075, 16, 48), matGasket);
+      gasketRing.rotation.x = Math.PI / 2;
+      gasketGroup.add(gasketRing);
+      partObjects.topGasket = gasketGroup;
+
+      // 4 & 5. Split Outer Canister Halves
+      const shellLeftGroup = new THREE.Group();
+      const shellLeftMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.76, 0.76, 2.75, 36, 1, true, Math.PI * 0.5, Math.PI),
+        matSleeve
+      );
+      shellLeftMesh.castShadow = !isSoftwareGl;
+      const shellLeftRim = new THREE.Mesh(
+        new THREE.TorusGeometry(0.76, 0.025, 12, 32, Math.PI),
+        matNickel
+      );
+      shellLeftRim.rotation.x = Math.PI / 2;
+      shellLeftRim.rotation.z = Math.PI * 0.5;
+      shellLeftRim.position.y = 1.37;
+      shellLeftGroup.add(shellLeftMesh, shellLeftRim);
+      partObjects.shellLeft = shellLeftGroup;
+
+      const shellRightGroup = new THREE.Group();
+      const shellRightMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.76, 0.76, 2.75, 36, 1, true, -Math.PI * 0.5, Math.PI),
+        matSleeve
+      );
+      shellRightMesh.castShadow = !isSoftwareGl;
+      const shellRightRim = new THREE.Mesh(
+        new THREE.TorusGeometry(0.76, 0.025, 12, 32, Math.PI),
+        matNickel
+      );
+      shellRightRim.rotation.x = Math.PI / 2;
+      shellRightRim.rotation.z = -Math.PI * 0.5;
+      shellRightRim.position.y = 1.37;
+      shellRightGroup.add(shellRightMesh, shellRightRim);
+      partObjects.shellRight = shellRightGroup;
+
+      // 6, 7, 8. Internal Spiral Jelly-Roll Layers (Cathode, Separator, Anode)
+      const cathodeGroup = new THREE.Group();
+      const cathodeMesh = new THREE.Mesh(createSpiralRibbonGeometry(0.24, 0.65, 3.2, 2.25, 0.028), matCathode);
+      cathodeGroup.add(cathodeMesh);
+      partObjects.cathodeRoll = cathodeGroup;
+
+      const separatorGroup = new THREE.Group();
+      const separatorMesh = new THREE.Mesh(createSpiralRibbonGeometry(0.2, 0.61, 3.2, 2.34, 0.014), matSeparator);
+      separatorMesh.renderOrder = 4;
+      separatorGroup.add(separatorMesh);
+      partObjects.separatorRoll = separatorGroup;
+
+      const anodeGroup = new THREE.Group();
+      const anodeMesh = new THREE.Mesh(createSpiralRibbonGeometry(0.16, 0.57, 3.2, 2.28, 0.026), matCopper);
+      anodeGroup.add(anodeMesh);
+      partObjects.anodeRoll = anodeGroup;
+
+      // 9. Center Mandrel Pin
+      const centerCoreGroup = new THREE.Group();
+      const pinBody = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 2.45, 24), matNickel);
+      const pinBore = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 2.47, 16), matPhenolic);
+      centerCoreGroup.add(pinBody, pinBore);
+      partObjects.centerCore = centerCoreGroup;
+
+      // 10. Bottom Insulator & Negative Tab
+      const bottomDiscGroup = new THREE.Group();
+      const bottomInsulator = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.66, 0.06, 40), matPhenolic);
+      const negTab = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.02, 0.95), matNickel);
+      negTab.position.y = -0.04;
+      bottomDiscGroup.add(bottomInsulator, negTab);
+      partObjects.bottomDisc = bottomDiscGroup;
+
+      // 11. Negative Steel Base Plate
+      const negBaseGroup = new THREE.Group();
+      const negPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.72, 0.12, 48), matNickel);
+      negPlate.castShadow = !isSoftwareGl;
+      negBaseGroup.add(negPlate);
+      partObjects.negBase = negBaseGroup;
+
+      // Register parts into batteryGroup & tag userData for raycasting
+      const raycastMeshes = [];
+      partDefinitions.forEach((def) => {
+        const obj = partObjects[def.id];
+        obj.position.copy(def.basePos);
+        obj.traverse((child) => {
+          if (child.isMesh) {
+            child.userData.partId = def.id;
+            child.layers.enable(1);
+            raycastMeshes.push(child);
+          }
+        });
+        batteryGroup.add(obj);
+      });
+
+      // Subtle Lithium-Ion Particle Swarm inside the cell
+      const ionCount = 140;
+      const ionPositions = new Float32Array(ionCount * 3);
+      const ionAngles = new Float32Array(ionCount);
+      const ionRadii = new Float32Array(ionCount);
+      const ionHeights = new Float32Array(ionCount);
+      for (let i = 0; i < ionCount; i++) {
+        ionAngles[i] = Math.random() * Math.PI * 2;
+        ionRadii[i] = 0.22 + Math.random() * 0.42;
+        ionHeights[i] = (Math.random() - 0.5) * 2.1;
+        ionPositions[i * 3] = Math.cos(ionAngles[i]) * ionRadii[i];
+        ionPositions[i * 3 + 1] = ionHeights[i];
+        ionPositions[i * 3 + 2] = Math.sin(ionAngles[i]) * ionRadii[i];
+      }
+      const ionGeo = new THREE.BufferGeometry();
+      ionGeo.setAttribute('position', new THREE.BufferAttribute(ionPositions, 3));
+      const ionMat = new THREE.PointsMaterial({
+        color: 0x38bdf8,
+        size: 0.045,
+        transparent: true,
+        opacity: 0.0,
+        depthWrite: false
+      });
+      const ionPoints = new THREE.Points(ionGeo, ionMat);
+      batteryGroup.add(ionPoints);
+
+      // =========================================================================
+      // 4. DOM Bindings, Projected Part Labels & Raycasting
+      // =========================================================================
+      const sideRailEl = document.getElementById('side-rail');
+      const hideSidebarBtn = document.getElementById('hide-sidebar-btn');
+      const showSidebarBtn = document.getElementById('show-sidebar-btn');
+      const modeButtons = Array.from(document.querySelectorAll('.mode-btn'));
+      const explodeSlider = document.getElementById('explode-slider');
+      const explodePctEl = document.getElementById('explode-pct');
+      const partsListEl = document.getElementById('parts-list');
+      const fingerCountEl = document.getElementById('finger-count-display');
+      const gestureModeNameEl = document.getElementById('gesture-mode-name');
+      const gestureModeSubEl = document.getElementById('gesture-mode-sub');
+      const handTiltEl = document.getElementById('hand-tilt-readout');
+      const partInspectorEl = document.getElementById('part-inspector');
+      const inspectorTitleEl = document.getElementById('inspector-title');
+      const inspectorDescEl = document.getElementById('inspector-desc');
+      const inspectorSpecEl = document.getElementById('inspector-spec');
+      const inspectorCloseBtn = document.getElementById('inspector-close');
+      const resetViewBtn = document.getElementById('reset-view-btn');
+      const downloadHtmlBtn = document.getElementById('download-html-btn');
+      const handCursorEl = document.getElementById('hand-cursor');
+      const toggleShellBtn = document.getElementById('toggle-shell-btn');
+
+      // State Machine (Raycast Grab / Rotate / Explode + Mesh Visibility / Standby)
+      const state = {
+        mode: 'summon', // 'summon' | 'rotate' | 'explode' | 'standby'
+        selectedPartId: null,
+        targetExplode: 0,
+        currentExplode: 0,
+        targetScale: 1,
+        currentScale: 1,
+        targetPosX: 0,
+        currentPosX: 0,
+        targetPosY: 0.1,
+        currentPosY: 0.1,
+        targetPosZ: 0,
+        currentPosZ: 0,
+        targetRotX: 0.14,
+        targetRotY: 0.4,
+        targetRotZ: 0,
+        shellVisible: true,
+        isGrabbing: false,
+        handControlled: false,
+        detectedFingers: 0,
+        lastHandX: null,
+        lastHandY: null,
+        lastHandRoll: null,
+        userDraggingOrbit: false
+      };
+
+      function setOuterShellVisible(visible) {
+        state.shellVisible = visible;
+        partObjects.shellLeft.visible = visible;
+        partObjects.shellRight.visible = visible;
+        toggleShellBtn.textContent = visible
+          ? 'बाहिरी खोल लुकाउनुहोस् (Shell: Visible)'
+          : 'बाहिरी खोल देखाउनुहोस् (Shell: Hidden)';
+      }
+
+      toggleShellBtn.addEventListener('click', () => {
+        setOuterShellVisible(!state.shellVisible);
+      });
+
+      // Create 3D Callout Chips & Side Parts List
+      const calloutEls = {};
+      const partRowEls = {};
+
+      partDefinitions.forEach((def) => {
+        // Projected Label
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'part-callout';
+        chip.textContent = def.nepali;
+        chip.addEventListener('click', () => selectPart(def.id));
+        labelsLayerEl.appendChild(chip);
+        calloutEls[def.id] = chip;
+
+        // Side List Row
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'part-row-btn';
+        row.innerHTML = `
+          <span class="part-row-left">
+            <span class="part-swatch" style="background:${def.swatch}"></span>
+            <span class="part-row-name">${def.name}</span>
+          </span>
+          <span style="font-size:11px; color:#64748b;">→</span>
+        `;
+        row.addEventListener('click', () => {
+          if (state.targetExplode < 0.5) {
+            applyMode('explode', false);
+          }
+          selectPart(def.id);
+        });
+        partsListEl.appendChild(row);
+        partRowEls[def.id] = row;
+      });
+
+      function selectPart(partId) {
+        state.selectedPartId = partId;
+        const def = partDefinitions.find((p) => p.id === partId);
+        Object.keys(partRowEls).forEach((id) => {
+          partRowEls[id].classList.toggle('is-selected', id === partId);
+          calloutEls[id].classList.toggle('is-selected', id === partId);
+        });
+
+        // Apply subtle emissive highlight to selected part
+        partDefinitions.forEach((d) => {
+          const obj = partObjects[d.id];
+          obj.traverse((child) => {
+            if (child.isMesh && child.material && 'emissive' in child.material) {
+              if (!child.userData.origMaterialCloned && d.id === partId) {
+                child.material = child.material.clone();
+                child.userData.origMaterialCloned = true;
+              }
+              if (child.userData.origMaterialCloned) {
+                child.material.emissive.setHex(d.id === partId ? 0x254870 : 0x000000);
+              }
+            }
+          });
+        });
+
+        if (def) {
+          inspectorTitleEl.textContent = `${def.nepali} (${def.name})`;
+          inspectorDescEl.textContent = def.desc;
+          inspectorSpecEl.textContent = def.spec;
+          partInspectorEl.classList.add('is-visible');
+        } else {
+          partInspectorEl.classList.remove('is-visible');
+        }
+      }
+
+      inspectorCloseBtn.addEventListener('click', () => selectPart(null));
+
+      function applyMode(nextMode, fromHand = false) {
+        state.mode = nextMode;
+        modeButtons.forEach((btn) => {
+          btn.classList.toggle('is-active', btn.dataset.mode === nextMode);
+        });
+
+        if (nextMode === 'standby') {
+          state.isGrabbing = false;
+          state.targetScale = 0.34;
+          state.targetPosX = 2.6;
+          state.targetPosY = 0.1;
+          state.targetPosZ = 0;
+          state.targetExplode = 0;
+          setOuterShellVisible(true);
+          gestureModeNameEl.textContent = 'साइड स्ट्यान्डबाइ (0 औंला)';
+          gestureModeSubEl.textContent = '२ औंला देखाउँदा ब्याट्री अगाडि आउँछ';
+        } else if (nextMode === 'summon') {
+          state.targetScale = 1.0;
+          if (!state.isGrabbing && state.targetPosX > 2.0) {
+            state.targetPosX = 0;
+            state.targetPosY = 0.1;
+            state.targetPosZ = 0;
+          }
+          state.targetExplode = 0;
+          setOuterShellVisible(true);
+          gestureModeNameEl.textContent = state.isGrabbing
+            ? 'रेकास्ट पकड सक्रिय (2 औंला)'
+            : 'ब्याट्री सक्रिय (2 औंला)';
+          gestureModeSubEl.textContent = state.isGrabbing
+            ? 'हात सारेर 3D ब्याट्रीलाई यताउता सार्नुहोस्'
+            : '२ औंलाले ब्याट्रीमा ताकेर समाती सार्नुहोस्';
+        } else if (nextMode === 'rotate') {
+          state.isGrabbing = false;
+          state.targetScale = 1.0;
+          state.targetExplode = 0;
+          setOuterShellVisible(true);
+          gestureModeNameEl.textContent = '3D रोटेट मोड (3 औंला)';
+          gestureModeSubEl.textContent = fromHand ? 'हात घुमाएर X/Y/Z रोटेट गर्नुहोस्' : 'ब्याट्री लगातार रोटेट हुँदैछ';
+        } else if (nextMode === 'explode') {
+          state.isGrabbing = false;
+          state.targetScale = 0.92;
+          state.targetPosX = 0;
+          state.targetPosY = 0.1;
+          state.targetPosZ = 0;
+          state.targetExplode = 1.0;
+          gestureModeNameEl.textContent = '3D पार्ट पुर्जा भिजन (5 औंला)';
+          gestureModeSubEl.textContent = 'ब्याट्री भित्रका ११ वटै पार्ट पुर्जा खुलेका छन्';
+        }
+
+        const pct = Math.round(state.targetExplode * 100);
+        explodeSlider.value = String(pct);
+        explodePctEl.textContent = `${pct}%`;
+      }
+
+      modeButtons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          applyMode(btn.dataset.mode, false);
+        });
+      });
+
+      explodeSlider.addEventListener('input', () => {
+        const val = Number(explodeSlider.value) / 100;
+        state.targetExplode = val;
+        explodePctEl.textContent = `${explodeSlider.value}%`;
+        if (val > 0.1) {
+          state.targetScale = 0.94;
+          state.targetPosX = 0;
+        }
+      });
+
+      hideSidebarBtn.addEventListener('click', () => {
+        sideRailEl.classList.add('is-collapsed');
+        showSidebarBtn.classList.add('is-visible');
+        setTimeout(handleResize, 240);
+      });
+
+      showSidebarBtn.addEventListener('click', () => {
+        sideRailEl.classList.remove('is-collapsed');
+        showSidebarBtn.classList.remove('is-visible');
+        setTimeout(handleResize, 240);
+      });
+
+      resetViewBtn.addEventListener('click', () => {
+        camera.position.set(4.8, 2.3, 6.2);
+        controls.target.set(0, 0.15, 0);
+        controls.update();
+        state.isGrabbing = false;
+        state.targetPosX = 0;
+        state.targetPosY = 0.1;
+        state.targetPosZ = 0;
+        state.targetRotX = 0.14;
+        state.targetRotY = 0.4;
+        state.targetRotZ = 0;
+        setOuterShellVisible(true);
+        selectPart(null);
+        applyMode('summon', false);
+      });
+
+      downloadHtmlBtn.addEventListener('click', async () => {
+        let htmlContent = '';
+        try {
+          const res = await fetch('./battery-gesture-3d.html');
+          if (res.ok) {
+            htmlContent = await res.text();
+          }
+        } catch {
+          // Fallback for file:// protocol
+        }
+        if (!htmlContent) {
+          const clone = document.documentElement.cloneNode(true);
+          const mount = clone.querySelector('#webgl-mount');
+          const labels = clone.querySelector('#labels-layer');
+          const parts = clone.querySelector('#parts-list');
+          if (mount) mount.innerHTML = '';
+          if (labels) labels.innerHTML = '';
+          if (parts) parts.innerHTML = '';
+          htmlContent = '<!doctype html>\n' + clone.outerHTML;
+        }
+        const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'battery-gesture-3d.html';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      });
+
+      // Click-to-Inspect Raycasting
+      const raycaster = new THREE.Raycaster();
+      raycaster.layers.set(1);
+      const pointerNdc = new THREE.Vector2();
+      let pointerDownPos = { x: 0, y: 0 };
+
+      renderer.domElement.addEventListener('pointerdown', (e) => {
+        pointerDownPos = { x: e.clientX, y: e.clientY };
+      });
+
+      renderer.domElement.addEventListener('pointerup', (e) => {
+        const moveDist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+        if (moveDist > 6) return;
+        const rect = renderer.domElement.getBoundingClientRect();
+        pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        raycaster.setFromCamera(pointerNdc, camera);
+        const hits = raycaster.intersectObjects(raycastMeshes, false);
+        if (hits.length > 0 && hits[0].object.userData.partId) {
+          selectPart(hits[0].object.userData.partId);
+        }
+      });
+
+      controls.addEventListener('start', () => {
+        state.userDraggingOrbit = true;
+      });
+      controls.addEventListener('end', () => {
+        state.userDraggingOrbit = false;
+      });
+
+      // =========================================================================
+      // 5. MacBook Webcam & MediaPipe HandLandmarker Gesture Detection
+      // =========================================================================
+      const videoEl = document.getElementById('webcam-video');
+      const handCanvasEl = document.getElementById('hand-overlay');
+      const handCtx = handCanvasEl.getContext('2d');
+      const cameraToggleBtn = document.getElementById('camera-toggle-btn');
+      const cameraEmptyEl = document.getElementById('camera-empty');
+      const cameraErrorEl = document.getElementById('camera-error');
+      const camStatusLabelEl = document.getElementById('cam-status-label');
+
+      let handLandmarker = null;
+      let cameraStream = null;
+      let cameraActive = false;
+      let lastVideoTime = -1;
+      const fingerHistory = [];
+
+      const HAND_CONNECTIONS = [
+        [0, 1], [1, 2], [2, 3], [3, 4],
+        [0, 5], [5, 6], [6, 7], [7, 8],
+        [0, 9], [9, 10], [10, 11], [11, 12],
+        [0, 13], [13, 14], [14, 15], [15, 16],
+        [0, 17], [17, 18], [18, 19], [19, 20],
+        [5, 9], [9, 13], [13, 17]
+      ];
+
+      function dist2d(a, b) {
+        return Math.hypot(a.x - b.x, a.y - b.y);
+      }
+
+      function countExtendedFingers(lm) {
+        const wrist = lm[0];
+        const middleMcp = lm[9];
+        const palmSize = Math.max(0.05, dist2d(wrist, middleMcp));
+
+        let count = 0;
+        // Thumb: compare distance from tip(4) to pinkyMcp(17) vs ip(3)/mcp(2) to pinkyMcp(17)
+        const thumbReach = dist2d(lm[4], lm[17]);
+        const thumbInner = dist2d(lm[3], lm[17]);
+        const thumbFromIndexMcp = dist2d(lm[4], lm[5]);
+        if (thumbReach > thumbInner * 1.1 && thumbFromIndexMcp > palmSize * 0.36) {
+          count += 1;
+        }
+
+        // 4 Fingers (Index, Middle, Ring, Pinky)
+        const fingerPairs = [
+          [8, 6, 5],
+          [12, 10, 9],
+          [16, 14, 13],
+          [20, 18, 17]
+        ];
+        for (const [tip, pip, mcp] of fingerPairs) {
+          const tipDist = dist2d(lm[tip], wrist);
+          const pipDist = dist2d(lm[pip], wrist);
+          const mcpDist = dist2d(lm[tip], lm[mcp]);
+          if (tipDist > pipDist * 1.09 && mcpDist > palmSize * 0.36) {
+            count += 1;
+          }
+        }
+        return count;
+      }
+
+      function stableFingerCount(rawCount) {
+        fingerHistory.push(rawCount);
+        if (fingerHistory.length > 6) fingerHistory.shift();
+        const counts = new Map();
+        for (const v of fingerHistory) {
+          counts.set(v, (counts.get(v) || 0) + 1);
+        }
+        let best = rawCount;
+        let maxFreq = 0;
+        for (const [k, freq] of counts.entries()) {
+          if (freq > maxFreq) {
+            maxFreq = freq;
+            best = k;
+          }
+        }
+        return best;
+      }
+
+      function drawHandLandmarks(lm) {
+        const w = handCanvasEl.width;
+        const h = handCanvasEl.height;
+        handCtx.clearRect(0, 0, w, h);
+        if (!lm) return;
+
+        handCtx.strokeStyle = '#38bdf8';
+        handCtx.lineWidth = 2;
+        for (const [a, b] of HAND_CONNECTIONS) {
+          handCtx.beginPath();
+          handCtx.moveTo((1 - lm[a].x) * w, lm[a].y * h);
+          handCtx.lineTo((1 - lm[b].x) * w, lm[b].y * h);
+          handCtx.stroke();
+        }
+
+        for (let i = 0; i < lm.length; i++) {
+          const isTip = i === 4 || i === 8 || i === 12 || i === 16 || i === 20;
+          handCtx.fillStyle = isTip ? '#f59e0b' : '#f8fafc';
+          handCtx.beginPath();
+          handCtx.arc((1 - lm[i].x) * w, lm[i].y * h, isTip ? 4.2 : 2.6, 0, Math.PI * 2);
+          handCtx.fill();
+        }
+      }
+
+      async function ensureLandmarker() {
+        if (handLandmarker) return handLandmarker;
+        camStatusLabelEl.textContent = 'Loading AI...';
+        const vision = await FilesetResolver.forVisionTasks(
+          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm'
+        );
+        try {
+          handLandmarker = await HandLandmarker.createFromOptions(vision, {
+            baseOptions: {
+              modelAssetPath:
+                'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+              delegate: 'GPU'
+            },
+            runningMode: 'VIDEO',
+            numHands: 1,
+            minHandDetectionConfidence: 0.55,
+            minHandPresenceConfidence: 0.55,
+            minTrackingConfidence: 0.55
+          });
+        } catch {
+          handLandmarker = await HandLandmarker.createFromOptions(vision, {
+            baseOptions: {
+              modelAssetPath:
+                'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+              delegate: 'CPU'
+            },
+            runningMode: 'VIDEO',
+            numHands: 1
+          });
+        }
+        return handLandmarker;
+      }
+
+      async function startCamera() {
+        cameraErrorEl.classList.remove('is-visible');
+        cameraToggleBtn.disabled = true;
+        try {
+          await ensureLandmarker();
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            throw new Error('Browser camera API unavailable.');
+          }
+          cameraStream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: 'user',
+              width: { ideal: 640 },
+              height: { ideal: 480 }
+            },
+            audio: false
+          });
+          videoEl.srcObject = cameraStream;
+          await videoEl.play();
+          handCanvasEl.width = videoEl.videoWidth || 640;
+          handCanvasEl.height = videoEl.videoHeight || 480;
+          videoEl.classList.add('is-live');
+          cameraEmptyEl.classList.add('is-hidden');
+          cameraActive = true;
+          state.handControlled = true;
+          camStatusLabelEl.textContent = 'Live';
+          cameraToggleBtn.textContent = 'क्यामेरा बन्द गर्नुहोस्';
+        } catch (err) {
+          camStatusLabelEl.textContent = 'Blocked';
+          cameraErrorEl.innerHTML =
+            'क्यामेरा अनुमति पाइएन वा Iframe ले रोकेको हुन सक्छ। सिधै MacBook ब्राउजर ट्याबमा खोल्न <a href="./battery-gesture-3d.html" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;text-decoration:underline;">यहाँ क्लिक गर्नुहोस्</a> वा "HTML डाउनलोड" गरी खोल्नुहोस्। (' +
+            (err && err.message ? err.message : 'Camera error') +
+            ')';
+          cameraErrorEl.classList.add('is-visible');
+        } finally {
+          cameraToggleBtn.disabled = false;
+        }
+      }
+
+      window.addEventListener('keydown', (e) => {
+        if (e.key === '2') applyMode('summon', false);
+        else if (e.key === '3') applyMode('rotate', false);
+        else if (e.key === '5') applyMode('explode', false);
+        else if (e.key === '0') applyMode('standby', false);
+        else if (e.key === 'r' || e.key === 'R') resetViewBtn.click();
+      });
+
+      function stopCamera() {
+        cameraActive = false;
+        state.handControlled = false;
+        state.isGrabbing = false;
+        state.lastHandX = null;
+        state.lastHandY = null;
+        state.lastHandRoll = null;
+        handCursorEl.classList.remove('is-visible', 'is-grabbing');
+        if (cameraStream) {
+          cameraStream.getTracks().forEach((t) => t.stop());
+          cameraStream = null;
+        }
+        videoEl.srcObject = null;
+        videoEl.classList.remove('is-live');
+        cameraEmptyEl.classList.remove('is-hidden');
+        handCtx.clearRect(0, 0, handCanvasEl.width, handCanvasEl.height);
+        camStatusLabelEl.textContent = 'Stopped';
+        cameraToggleBtn.textContent = 'MacBook क्यामेरा अन गर्नुहोस्';
+      }
+
+      cameraToggleBtn.addEventListener('click', () => {
+        if (cameraActive) stopCamera();
+        else startCamera();
+      });
+
+      // Pre-allocated Raycaster & Plane Drag Helpers (Zero GC in Loop)
+      const handRaycaster = new THREE.Raycaster();
+      handRaycaster.layers.set(1);
+      const _handNdc = new THREE.Vector2();
+      const _dragPlane = new THREE.Plane();
+      const _camDir = new THREE.Vector3();
+      const _dragHit = new THREE.Vector3();
+      const _grabOffset = new THREE.Vector3();
+
+      function processHandFrame(nowMs) {
+        if (!cameraActive || !handLandmarker || videoEl.readyState < 2) return;
+        if (videoEl.currentTime === lastVideoTime) return;
+        lastVideoTime = videoEl.currentTime;
+
+        const result = handLandmarker.detectForVideo(videoEl, nowMs);
+        const landmarks = result.landmarks && result.landmarks[0];
+        if (!landmarks) {
+          drawHandLandmarks(null);
+          fingerCountEl.textContent = '0';
+          state.isGrabbing = false;
+          state.lastHandX = null;
+          state.lastHandY = null;
+          state.lastHandRoll = null;
+          handCursorEl.classList.remove('is-visible', 'is-grabbing');
+          return;
+        }
+
+        drawHandLandmarks(landmarks);
+        const rawCount = countExtendedFingers(landmarks);
+        const stableCount = stableFingerCount(rawCount);
+        state.detectedFingers = stableCount;
+        fingerCountEl.textContent = String(stableCount);
+
+        // Mirrored Coordinates:
+        // 1) Two-finger raycast pointer = midpoint of Index Tip (8) and Middle Tip (12)
+        // 2) Palm center (9) and Roll angle (5 -> 17) for 3-finger / 5-finger rotation
+        const pointerX = 1 - (landmarks[8].x + landmarks[12].x) * 0.5;
+        const pointerY = (landmarks[8].y + landmarks[12].y) * 0.5;
+        const palmX = 1 - landmarks[9].x;
+        const palmY = landmarks[9].y;
+        const handRoll = Math.atan2(landmarks[17].y - landmarks[5].y, (1 - landmarks[17].x) - (1 - landmarks[5].x));
+
+        // Update Hand Raycast Cursor Reticle
+        const stageW = mountEl.clientWidth;
+        const stageH = mountEl.clientHeight;
+        handCursorEl.style.left = `${pointerX * stageW}px`;
+        handCursorEl.style.top = `${pointerY * stageH}px`;
+        handCursorEl.classList.toggle('is-visible', stableCount === 2);
+
+        // 0 Fingers: Standby on side
+        if (stableCount === 0) {
+          state.isGrabbing = false;
+          handCursorEl.classList.remove('is-grabbing');
+          if (state.mode !== 'standby') applyMode('standby', true);
+        }
+        // 2 Fingers: Raycasting Grab & Move
+        else if (stableCount === 2) {
+          if (state.mode !== 'summon') applyMode('summon', true);
+
+          _handNdc.set(pointerX * 2 - 1, -(pointerY * 2 - 1));
+          handRaycaster.setFromCamera(_handNdc, camera);
+
+          if (!state.isGrabbing) {
+            const hits = handRaycaster.intersectObjects(raycastMeshes, false);
+            if (hits.length > 0) {
+              state.isGrabbing = true;
+              camera.getWorldDirection(_camDir);
+              _dragPlane.setFromNormalAndCoplanarPoint(_camDir.negate(), batteryGroup.position);
+              if (handRaycaster.ray.intersectPlane(_dragPlane, _dragHit)) {
+                _grabOffset.copy(batteryGroup.position).sub(_dragHit);
+              } else {
+                _grabOffset.set(0, 0, 0);
+              }
+              gestureModeNameEl.textContent = 'रेकास्ट पकड सक्रिय (2 औंला)';
+              gestureModeSubEl.textContent = 'हात सारेर 3D ब्याट्रीलाई यताउता सार्नुहोस्';
+            }
+          }
+
+          if (state.isGrabbing) {
+            handCursorEl.classList.add('is-grabbing');
+            camera.getWorldDirection(_camDir);
+            _dragPlane.setFromNormalAndCoplanarPoint(_camDir.negate(), batteryGroup.position);
+            if (handRaycaster.ray.intersectPlane(_dragPlane, _dragHit)) {
+              _dragHit.add(_grabOffset);
+              state.targetPosX = THREE.MathUtils.clamp(_dragHit.x, -3.2, 3.2);
+              state.targetPosY = THREE.MathUtils.clamp(_dragHit.y, -1.3, 1.8);
+              state.targetPosZ = THREE.MathUtils.clamp(_dragHit.z, -2.0, 2.0);
+            }
+          } else {
+            handCursorEl.classList.remove('is-grabbing');
+          }
+        }
+        // 3 Fingers: Smooth X / Y / Z 3D Rotation
+        else if (stableCount === 3) {
+          state.isGrabbing = false;
+          handCursorEl.classList.remove('is-grabbing');
+          if (state.mode !== 'rotate') applyMode('rotate', true);
+          if (state.lastHandX !== null && state.lastHandY !== null) {
+            state.targetRotY += (palmX - state.lastHandX) * 6.8;
+            state.targetRotX = THREE.MathUtils.clamp(
+              state.targetRotX + (palmY - state.lastHandY) * 4.5,
+              -1.25,
+              1.25
+            );
+          }
+          if (state.lastHandRoll !== null) {
+            let rollDelta = handRoll - state.lastHandRoll;
+            if (rollDelta > Math.PI) rollDelta -= Math.PI * 2;
+            if (rollDelta < -Math.PI) rollDelta += Math.PI * 2;
+            state.targetRotZ = THREE.MathUtils.clamp(state.targetRotZ + rollDelta * 0.85, -0.9, 0.9);
+          }
+        }
+        // 5 Fingers (or wide-open palm): Exploded View + Outer Shell Mesh Visibility Toggle
+        else if (stableCount === 5 || stableCount === 4) {
+          state.isGrabbing = false;
+          handCursorEl.classList.remove('is-grabbing');
+          if (state.mode !== 'explode') applyMode('explode', true);
+
+          // Measure palm spread (openness) to drive explode amount & optional cutaway visibility
+          const wrist = landmarks[0];
+          const palmSize = Math.max(0.05, dist2d(wrist, landmarks[9]));
+          const avgTipDist =
+            (dist2d(landmarks[4], wrist) +
+              dist2d(landmarks[8], wrist) +
+              dist2d(landmarks[12], wrist) +
+              dist2d(landmarks[16], wrist) +
+              dist2d(landmarks[20], wrist)) /
+            (5 * palmSize);
+          const spreadFactor = THREE.MathUtils.clamp((avgTipDist - 1.35) / 0.55, 0.5, 1.0);
+          state.targetExplode = spreadFactor;
+          const pct = Math.round(spreadFactor * 100);
+          explodeSlider.value = String(pct);
+          explodePctEl.textContent = `${pct}%`;
+
+          // Hide outer canister mesh when palm is fully spread open (>= 5 fingers wide)
+          setOuterShellVisible(stableCount === 5 && spreadFactor > 0.92 ? false : true);
+
+          if (state.lastHandX !== null && state.lastHandY !== null) {
+            state.targetRotY += (palmX - state.lastHandX) * 6.5;
+            state.targetRotX = THREE.MathUtils.clamp(
+              state.targetRotX + (palmY - state.lastHandY) * 4.2,
+              -1.15,
+              1.15
+            );
+          }
+        }
+
+        state.lastHandX = palmX;
+        state.lastHandY = palmY;
+        state.lastHandRoll = handRoll;
+      }
+
+      // =========================================================================
+      // 6. Render Loop, Exponential Damping & Projected 3D Labels (Zero GC)
+      // =========================================================================
+      const _projVec = new THREE.Vector3();
+      const clock = new THREE.Clock();
+      let frameId = 0;
+
+      function afterDraw(cb) {
+        const gl = renderer.getContext();
+        const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl.flush();
+        const poll = () => {
+          const syncState = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+          if (syncState === gl.UNSIGNALED) {
+            frameId = window.setTimeout(poll, 5);
+          } else {
+            if (sync) gl.deleteSync(sync);
+            frameId = window.setTimeout(cb, 80);
+          }
+        };
+        frameId = window.setTimeout(poll, 5);
+      }
+
+      function tick() {
+        const delta = Math.min(clock.getDelta(), 0.1);
+        const elapsed = clock.getElapsedTime();
+
+        processHandFrame(performance.now());
+
+        // Smooth damping for Exploded separation, Summon scale & 3D Raycast Grab position
+        state.currentExplode = THREE.MathUtils.damp(state.currentExplode, state.targetExplode, 6.5, delta);
+        state.currentScale = THREE.MathUtils.damp(state.currentScale, state.targetScale, 6.5, delta);
+        state.currentPosX = THREE.MathUtils.damp(state.currentPosX, state.targetPosX, 8.0, delta);
+        state.currentPosY = THREE.MathUtils.damp(state.currentPosY, state.targetPosY, 8.0, delta);
+        state.currentPosZ = THREE.MathUtils.damp(state.currentPosZ, state.targetPosZ, 8.0, delta);
+
+        batteryGroup.scale.setScalar(state.currentScale);
+        batteryGroup.position.x = state.currentPosX;
+        batteryGroup.position.y = state.currentPosY + (state.isGrabbing ? 0 : Math.sin(elapsed * 1.4) * 0.04);
+        batteryGroup.position.z = state.currentPosZ;
+
+        // Keep grounding shadow aligned horizontally under the battery
+        shadowPlane.position.x = state.currentPosX;
+        shadowPlane.position.z = state.currentPosZ;
+
+        // Continuous smooth rotation when Rotate/Explode mode is active without active camera tracking
+        if ((state.mode === 'rotate' || state.mode === 'explode') && !cameraActive && !state.userDraggingOrbit) {
+          state.targetRotY += delta * (state.mode === 'rotate' ? 0.95 : 0.42);
+        }
+
+        batteryGroup.rotation.y = THREE.MathUtils.damp(batteryGroup.rotation.y, state.targetRotY, 8.0, delta);
+        batteryGroup.rotation.x = THREE.MathUtils.damp(batteryGroup.rotation.x, state.targetRotX, 8.0, delta);
+        batteryGroup.rotation.z = THREE.MathUtils.damp(batteryGroup.rotation.z, state.targetRotZ, 8.0, delta);
+
+        const degY = Math.round(((THREE.MathUtils.radToDeg(batteryGroup.rotation.y) % 360) + 360) % 360);
+        handTiltEl.textContent = `${degY}°`;
+
+        // Update 11 Part Exploded Offsets & Projected 2D Callout Positions
+        const stageW = mountEl.clientWidth;
+        const stageH = mountEl.clientHeight;
+        const showLabels = state.currentExplode > 0.35;
+
+        for (let i = 0; i < partDefinitions.length; i++) {
+          const def = partDefinitions[i];
+          const obj = partObjects[def.id];
+          obj.position.set(
+            def.basePos.x + def.explodeOffset.x * state.currentExplode,
+            def.basePos.y + def.explodeOffset.y * state.currentExplode,
+            def.basePos.z + def.explodeOffset.z * state.currentExplode
+          );
+
+          const chip = calloutEls[def.id];
+          if (showLabels) {
+            obj.getWorldPosition(_projVec);
+            _projVec.project(camera);
+            if (_projVec.z < 1) {
+              const sx = (_projVec.x * 0.5 + 0.5) * stageW;
+              const sy = (-_projVec.y * 0.5 + 0.5) * stageH;
+              chip.style.left = `${sx}px`;
+              chip.style.top = `${sy}px`;
+              chip.classList.add('is-active');
+            } else {
+              chip.classList.remove('is-active');
+            }
+          } else {
+            chip.classList.remove('is-active');
+          }
+        }
+
+        // Lithium-Ion Flow inside Exploded View
+        ionMat.opacity = THREE.MathUtils.clamp(state.currentExplode * 0.85, 0, 0.85);
+        if (ionMat.opacity > 0.02) {
+          const posAttr = ionGeo.attributes.position;
+          for (let i = 0; i < ionCount; i++) {
+            const a = ionAngles[i] + elapsed * (0.9 + (i % 5) * 0.15);
+            const r = ionRadii[i] * (1 + state.currentExplode * 0.65);
+            posAttr.setXYZ(i, Math.cos(a) * r, ionHeights[i], Math.sin(a) * r);
+          }
+          posAttr.needsUpdate = true;
+        }
+
+        controls.update();
+        renderer.render(scene, camera);
+
+        if (isSoftwareGl) {
+          afterDraw(tick);
+        } else {
+          frameId = requestAnimationFrame(tick);
+        }
+      }
+
+      function handleResize() {
+        const w = Math.max(1, mountEl.clientWidth);
+        const h = Math.max(1, mountEl.clientHeight);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h);
+      }
+
+      window.addEventListener('resize', handleResize);
+      if (!isSoftwareGl) {
+        renderer.compile(scene, camera);
+      }
+
+      // Start initial mode and render loop
+      applyMode('summon', false);
+      tick();
+    </script>
+  </body>
+</html>

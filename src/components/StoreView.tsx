@@ -401,8 +401,15 @@ export function StoreView({
             </div>
           </div>
         </div>
-        <div className="border-t border-slate-900 py-4 text-center text-xs text-slate-500">
-          © 2026 {config.siteName}. All Rights Reserved.
+        <div className="border-t border-slate-900 py-4 px-4 text-center text-xs text-slate-500 flex flex-wrap items-center justify-center gap-3">
+          <span>© 2026 {config.siteName}. All Rights Reserved.</span>
+          <span aria-hidden="true">·</span>
+          <a
+            href="/battery-gesture-3d.html"
+            className="text-sky-400 hover:text-sky-300 underline underline-offset-4 font-medium"
+          >
+            3D Hand-Gesture Battery Lab (New HTML)
+          </a>
         </div>
       </footer>
     </div>

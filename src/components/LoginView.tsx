@@ -400,8 +400,17 @@ export function LoginView({
       </main>
 
       {/* Quiet Footer */}
-      <footer className="relative z-10 border-t border-slate-900 py-4 px-4 text-center text-xs text-slate-400">
-        © 2026 {config.siteName} · {config.address}
+      <footer className="relative z-10 border-t border-slate-900 py-4 px-4 text-center text-xs text-slate-400 flex flex-wrap items-center justify-center gap-3">
+        <span>
+          © 2026 {config.siteName} · {config.address}
+        </span>
+        <span aria-hidden="true">·</span>
+        <a
+          href="/battery-gesture-3d.html"
+          className="text-sky-400 hover:text-sky-300 underline underline-offset-4 font-medium"
+        >
+          3D Hand-Gesture Battery Lab (New HTML)
+        </a>
       </footer>
     </div>
   );
