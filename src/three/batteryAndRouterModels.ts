@@ -451,7 +451,18 @@ function createCompressedTexture(
   tex.magFilter = THREE.LinearFilter;
   tex.needsUpdate = true;
 
+  let isDisposed = false;
+  const onDispose = () => {
+    isDisposed = true;
+    img.onload = null;
+    img.src = '';
+    c.width = 0;
+    c.height = 0;
+  };
+  tex.addEventListener('dispose', onDispose);
+
   img.onload = () => {
+    if (isDisposed) return;
     tex.image = img;
     tex.needsUpdate = true;
     c.width = 0;

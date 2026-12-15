@@ -184,11 +184,15 @@ export function BatteryGestureLab() {
     generator: null
   });
 
+  const dragActiveRef = useRef(false);
+  const suppressClickAfterDragRef = useRef(false);
+
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeModel, setActiveModel] = useState<ModelId>('battery');
   const [hoveredMenuModel, setHoveredMenuModel] = useState<ModelId | null>(null);
   const [heldMenuModel, setHeldMenuModel] = useState<ModelId | null>(null);
   const [draggingModelId, setDraggingModelId] = useState<ModelId | null>(null);
+  const [isDragOverStage, setIsDragOverStage] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [camStatus, setCamStatus] = useState('Ready');
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -207,6 +211,7 @@ export function BatteryGestureLab() {
   const stateRef = useRef({
     activeModel: 'battery' as ModelId,
     heldMenuModel: null as ModelId | null,
+    isDragActive: false,
     fistClearStreak: 0,
     fiveFingerDropLatch: false,
     pinchedButtonEl: null as HTMLButtonElement | null,
@@ -318,6 +323,7 @@ export function BatteryGestureLab() {
         if (!hand.handDetected) {
           s.isGrabbing = false;
           s.heldMenuModel = null;
+          s.isDragActive = dragActiveRef.current;
           s.fistClearStreak = 0;
           s.fiveFingerDropLatch = false;
           s.pinchedButtonEl = null;
@@ -398,29 +404,34 @@ export function BatteryGestureLab() {
             s.fiveFingerDropLatch = false;
           }
 
-          // 1-Finger Drag-Select on Menu Logo
+          // 1-Finger Drag-Select on Menu Logo (object does NOT update until drag completes!)
           if (count === 1) {
             s.fistClearStreak = 0;
             if (menuHit) {
               s.heldMenuModel = menuHit;
+              s.isDragActive = true;
+            } else if (!s.heldMenuModel && !dragActiveRef.current) {
+              s.isDragActive = false;
+              if (s.mode !== 'summon') api?.applyMode('summon');
             }
-            if (s.mode !== 'summon') api?.applyMode('summon');
           } else if (count === 0) {
-            // Closed fist cancels held logo after a short confirmation streak
+            // Closed fist cancels drag-select without updating the stage object
             s.fistClearStreak += 1;
             if (s.fistClearStreak >= 3) {
               s.heldMenuModel = null;
+              s.isDragActive = dragActiveRef.current;
             }
-            if (!s.heldMenuModel && s.mode !== 'standby') {
+            if (!s.heldMenuModel && !s.isDragActive && s.mode !== 'standby') {
               api?.applyMode('standby');
             }
           } else if (count === 5) {
             s.fistClearStreak = 0;
 
             if (s.heldMenuModel) {
-              // 5-Finger Push & Drop onto Stage!
+              // Drag operation complete via 5-Finger Push & Drop -> NOW update stage object
               const modelToPlace = s.heldMenuModel;
               s.heldMenuModel = null;
+              s.isDragActive = dragActiveRef.current;
               s.fiveFingerDropLatch = true;
 
               const canvasRect = mountEl?.getBoundingClientRect();
@@ -444,7 +455,7 @@ export function BatteryGestureLab() {
                       startGrabbing: false
                     }
               );
-            } else if (!s.fiveFingerDropLatch) {
+            } else if (!s.fiveFingerDropLatch && !s.isDragActive) {
               // 5-Finger 3D Exploded View
               if (s.mode !== 'explode') api?.applyMode('explode');
               const spread = THREE.MathUtils.clamp(0.72 + hand.handOpenness * 0.28, 0.7, 1.0);
@@ -462,8 +473,8 @@ export function BatteryGestureLab() {
                 );
               }
             }
-          } else if ((count === 2 || count === 3) && !s.heldMenuModel) {
-            // 2-Finger Rotate (maintained cleanly when not holding a menu logo)
+          } else if ((count === 2 || count === 3) && !s.heldMenuModel && !s.isDragActive) {
+            // 2-Finger Rotate (only active when not dragging a logo)
             s.fistClearStreak = 0;
             if (!menuHit) {
               if (s.mode !== 'rotate') api?.applyMode('rotate');
@@ -691,35 +702,42 @@ export function BatteryGestureLab() {
       }
     };
 
-    // Executed inside Three.js render loop: removes & disposes previous model before placing new model
+    // Executed atomically inside Three.js render loop during loading:
+    // hides stage group -> disposes previous model -> builds & attaches only the new model -> shows stage group
     const commitModelPlacement = (placement: PendingPlacement) => {
       const s = stateRef.current;
       const { modelId, clientX, clientY } = placement;
 
-      if (s.activeModel !== modelId) {
-        subjectGroup.remove(activeBuilt.group);
-        activeBuilt.dispose();
-        subjectGroup.clear();
+      subjectGroup.visible = false;
 
-        activeBuilt = buildModelById(modelId);
-        activeDefs = getPartsForModel(modelId);
-        subjectGroup.add(activeBuilt.group);
-        s.activeModel = modelId;
-        setActiveModel(modelId);
+      subjectGroup.remove(activeBuilt.group);
+      activeBuilt.dispose();
+      subjectGroup.clear();
 
-        const meta = MODEL_MENU.find((m) => m.id === modelId);
-        if (meta) {
-          s.targetRotX = meta.defaultRotX;
-          s.targetRotY = meta.defaultRotY;
-          s.targetRotZ = 0;
-        }
-        s.currentExplode = 0;
+      activeBuilt = buildModelById(modelId);
+      activeDefs = getPartsForModel(modelId);
+      for (const def of activeDefs) {
+        const obj = activeBuilt.partObjects[def.id];
+        if (obj) obj.position.set(...def.basePos);
+      }
+      subjectGroup.add(activeBuilt.group);
+
+      s.activeModel = modelId;
+      setActiveModel(modelId);
+
+      const meta = MODEL_MENU.find((m) => m.id === modelId);
+      if (meta) {
+        s.targetRotX = meta.defaultRotX;
+        s.targetRotY = meta.defaultRotY;
+        s.targetRotZ = 0;
+        subjectGroup.rotation.set(meta.defaultRotX, meta.defaultRotY, 0);
       }
 
       setOuterShellVisible(true);
-      s.targetScale = 1.0;
-      s.currentScale = 1.12;
+      s.currentExplode = 0;
       s.targetExplode = 0;
+      s.targetScale = 1.0;
+      s.currentScale = 1.08;
       s.mode = 'summon';
       s.isGrabbing = false;
 
@@ -732,10 +750,18 @@ export function BatteryGestureLab() {
         s.targetPosX = 0;
         s.targetPosY = 0.1;
         s.targetPosZ = 0;
+        s.currentPosX = 0;
+        s.currentPosY = 0.1;
+        s.currentPosZ = 0;
       }
+
+      subjectGroup.position.set(s.currentPosX, s.currentPosY, s.currentPosZ);
+      subjectGroup.scale.setScalar(s.currentScale);
+      subjectGroup.visible = true;
     };
 
     const queueModelPlacement = (placement: PendingPlacement) => {
+      if (stateRef.current.isDragActive || dragActiveRef.current) return;
       pendingPlacementRef.current = placement;
     };
 
@@ -840,7 +866,7 @@ export function BatteryGestureLab() {
       shadowPlane.position.x = s.currentPosX;
       shadowPlane.position.z = s.currentPosZ;
 
-      if ((s.mode === 'rotate' || s.mode === 'explode') && !s.cameraActive && !s.userDraggingOrbit) {
+      if (!s.isDragActive && (s.mode === 'rotate' || s.mode === 'explode') && !s.cameraActive && !s.userDraggingOrbit) {
         s.targetRotY += delta * (s.mode === 'rotate' ? 0.95 : 0.42);
       }
 
@@ -905,6 +931,7 @@ export function BatteryGestureLab() {
     stateRef.current.cameraActive = false;
     stateRef.current.isGrabbing = false;
     stateRef.current.heldMenuModel = null;
+    stateRef.current.isDragActive = dragActiveRef.current;
     stateRef.current.fistClearStreak = 0;
     stateRef.current.fiveFingerDropLatch = false;
     stateRef.current.pinchedButtonEl = null;
@@ -1036,11 +1063,26 @@ export function BatteryGestureLab() {
         onDragOver={(e) => {
           e.preventDefault();
           e.dataTransfer.dropEffect = 'copy';
+          if (!isDragOverStage) setIsDragOverStage(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setIsDragOverStage(false);
+          }
         }}
         onDrop={(e) => {
           e.preventDefault();
+          dragActiveRef.current = false;
+          stateRef.current.isDragActive = false;
+          setIsDragOverStage(false);
+          suppressClickAfterDragRef.current = true;
+          window.setTimeout(() => {
+            suppressClickAfterDragRef.current = false;
+          }, 120);
+
           const dropped = e.dataTransfer.getData('text/model-id');
           const targetId = isValidModelId(dropped) ? dropped : draggingModelId;
+          setDraggingModelId(null);
           if (targetId) {
             sceneApiRef.current?.queueModelPlacement({
               modelId: targetId,
@@ -1049,9 +1091,10 @@ export function BatteryGestureLab() {
               startGrabbing: false
             });
           }
-          setDraggingModelId(null);
         }}
-        className="relative flex-1 min-w-0 h-[55vh] md:h-full bg-[radial-gradient(circle_at_48%_45%,#162032_0%,#0b0f17_72%)]"
+        className={`relative flex-1 min-w-0 h-[55vh] md:h-full bg-[radial-gradient(circle_at_48%_45%,#162032_0%,#0b0f17_72%)] transition-shadow ${
+          isDragOverStage ? 'ring-2 ring-inset ring-amber-400/70' : ''
+        }`}
       >
         <div ref={mountRef} className="absolute inset-0 w-full h-full" aria-label="3D Interactive Viewport" />
 
@@ -1113,17 +1156,29 @@ export function BatteryGestureLab() {
                       aria-label={item.title}
                       title={item.title}
                       onDragStart={(e) => {
+                        dragActiveRef.current = true;
+                        stateRef.current.isDragActive = true;
                         setDraggingModelId(item.id);
                         e.dataTransfer.setData('text/model-id', item.id);
                         e.dataTransfer.effectAllowed = 'copy';
                       }}
-                      onDragEnd={() => setDraggingModelId(null)}
-                      onClick={() =>
+                      onDragEnd={() => {
+                        dragActiveRef.current = false;
+                        stateRef.current.isDragActive = false;
+                        setIsDragOverStage(false);
+                        setDraggingModelId(null);
+                        suppressClickAfterDragRef.current = true;
+                        window.setTimeout(() => {
+                          suppressClickAfterDragRef.current = false;
+                        }, 120);
+                      }}
+                      onClick={() => {
+                        if (dragActiveRef.current || suppressClickAfterDragRef.current) return;
                         sceneApiRef.current?.queueModelPlacement({
                           modelId: item.id,
                           startGrabbing: false
-                        })
-                      }
+                        });
+                      }}
                       className={`h-20 rounded-xl border flex items-center justify-center transition-colors cursor-grab active:cursor-grabbing ${
                         isHeld
                           ? 'border-amber-400 bg-amber-500/20 text-white'
