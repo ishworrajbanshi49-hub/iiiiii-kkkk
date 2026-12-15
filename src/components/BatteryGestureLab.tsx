@@ -284,7 +284,7 @@ export function BatteryGestureLab() {
 
   // =========================================================================
   // Dedicated Decoupled MediaPipe Hand Tracking Loop
-  // (1F Drag-Select on Logo -> 5F Push & Drop to Stage -> 2F Rotate -> 5F 3D View)
+  // (2-Finger Pinch & Drag Logo -> Release on Stage -> 2F Rotate -> 5F 3D View)
   // =========================================================================
   const stopHandLoop = useCallback(() => {
     if (handLoopTimerRef.current !== null) {
@@ -387,52 +387,28 @@ export function BatteryGestureLab() {
           const pinchReleased = !hand.isPinching && s.prevPinching;
           s.prevPinching = hand.isPinching;
 
-          // Support pinch click for MacBook Camera / Reset buttons
-          if (pinchStarted && !menuHit) {
-            s.pinchedButtonEl = (hitEl?.closest('button') as HTMLButtonElement | null) ?? null;
-          }
-          if (pinchReleased && s.pinchedButtonEl) {
-            const releaseBtn = hitEl?.closest('button') as HTMLButtonElement | null;
-            if (releaseBtn === s.pinchedButtonEl) {
-              releaseBtn.click();
-            }
-            s.pinchedButtonEl = null;
-          }
-
-          // Release 5-finger drop latch once user drops below 5 fingers
-          if (count !== 5) {
-            s.fiveFingerDropLatch = false;
-          }
-
-          // 1-Finger Drag-Select on Menu Logo (object does NOT update until drag completes!)
-          if (count === 1) {
-            s.fistClearStreak = 0;
+          // 1. Two-Finger (Thumb + Index) Pinch Start: Grab menu logo OR capture UI button
+          if (pinchStarted) {
             if (menuHit) {
               s.heldMenuModel = menuHit;
               s.isDragActive = true;
-            } else if (!s.heldMenuModel && !dragActiveRef.current) {
-              s.isDragActive = false;
-              if (s.mode !== 'summon') api?.applyMode('summon');
+              s.pinchedButtonEl = null;
+            } else {
+              s.pinchedButtonEl = (hitEl?.closest('button') as HTMLButtonElement | null) ?? null;
             }
-          } else if (count === 0) {
-            // Closed fist cancels drag-select without updating the stage object
-            s.fistClearStreak += 1;
-            if (s.fistClearStreak >= 3) {
-              s.heldMenuModel = null;
-              s.isDragActive = dragActiveRef.current;
-            }
-            if (!s.heldMenuModel && !s.isDragActive && s.mode !== 'standby') {
-              api?.applyMode('standby');
-            }
-          } else if (count === 5) {
-            s.fistClearStreak = 0;
+          }
 
+          // 2. While Pinching: Drag held logo across screen without updating stage object
+          if (hand.isPinching && s.heldMenuModel) {
+            s.isDragActive = true;
+          }
+
+          // 3. Pinch Release: Drag operation complete -> dispose old & load ONLY new model
+          if (pinchReleased) {
             if (s.heldMenuModel) {
-              // Drag operation complete via 5-Finger Push & Drop -> NOW update stage object
               const modelToPlace = s.heldMenuModel;
               s.heldMenuModel = null;
               s.isDragActive = dragActiveRef.current;
-              s.fiveFingerDropLatch = true;
 
               const canvasRect = mountEl?.getBoundingClientRect();
               const insideCanvas =
@@ -442,41 +418,41 @@ export function BatteryGestureLab() {
                 screenY >= (canvasRect as DOMRect).top &&
                 screenY <= (canvasRect as DOMRect).bottom;
 
-              api?.queueModelPlacement(
-                insideCanvas
-                  ? {
-                      modelId: modelToPlace,
-                      clientX: screenX,
-                      clientY: screenY,
-                      startGrabbing: false
-                    }
-                  : {
-                      modelId: modelToPlace,
-                      startGrabbing: false
-                    }
-              );
-            } else if (!s.fiveFingerDropLatch && !s.isDragActive) {
-              // 5-Finger 3D Exploded View
-              if (s.mode !== 'explode') api?.applyMode('explode');
-              const spread = THREE.MathUtils.clamp(0.72 + hand.handOpenness * 0.28, 0.7, 1.0);
-              s.targetExplode = spread;
-              const wantShell = spread <= 0.94;
-              if (wantShell !== s.shellVisible) {
-                api?.setOuterShellVisible(wantShell);
+              if (insideCanvas) {
+                api?.queueModelPlacement({
+                  modelId: modelToPlace,
+                  clientX: screenX,
+                  clientY: screenY,
+                  startGrabbing: false
+                });
+              } else if (menuHit === modelToPlace) {
+                api?.queueModelPlacement({
+                  modelId: modelToPlace,
+                  startGrabbing: false
+                });
               }
-              if (s.lastHandX !== null && s.lastHandY !== null) {
-                s.targetRotY += (hand.palmX - s.lastHandX) * 6.2;
-                s.targetRotX = THREE.MathUtils.clamp(
-                  s.targetRotX + (hand.palmY - s.lastHandY) * 4.0,
-                  -1.15,
-                  1.15
-                );
+            } else if (s.pinchedButtonEl) {
+              const releaseBtn = hitEl?.closest('button') as HTMLButtonElement | null;
+              if (releaseBtn === s.pinchedButtonEl) {
+                releaseBtn.click();
               }
+              s.pinchedButtonEl = null;
             }
-          } else if ((count === 2 || count === 3) && !s.heldMenuModel && !s.isDragActive) {
-            // 2-Finger Rotate (only active when not dragging a logo)
-            s.fistClearStreak = 0;
-            if (!menuHit) {
+          }
+
+          // 4. Non-pinch gestures (only when NOT pinching or dragging a menu logo)
+          if (!hand.isPinching && !s.heldMenuModel && !s.isDragActive) {
+            if (count === 0) {
+              s.fistClearStreak += 1;
+              if (s.fistClearStreak >= 2 && s.mode !== 'standby') {
+                api?.applyMode('standby');
+              }
+            } else if (count === 1 || count === 4 || menuHit) {
+              s.fistClearStreak = 0;
+              if (s.mode !== 'summon') api?.applyMode('summon');
+            } else if (count === 2 || count === 3) {
+              // 2-Finger Rotate
+              s.fistClearStreak = 0;
               if (s.mode !== 'rotate') api?.applyMode('rotate');
               if (s.lastHandX !== null && s.lastHandY !== null) {
                 s.targetRotY += (hand.palmX - s.lastHandX) * 6.8;
@@ -492,6 +468,26 @@ export function BatteryGestureLab() {
                 if (rollDelta < -Math.PI) rollDelta += Math.PI * 2;
                 s.targetRotZ = THREE.MathUtils.clamp(s.targetRotZ + rollDelta * 0.85, -0.9, 0.9);
               }
+            } else if (count === 5) {
+              // 5-Finger 3D Exploded View
+              s.fistClearStreak = 0;
+              if (s.mode !== 'explode') api?.applyMode('explode');
+              const spread = THREE.MathUtils.clamp(0.72 + hand.handOpenness * 0.28, 0.7, 1.0);
+              s.targetExplode = spread;
+              const wantShell = spread <= 0.94;
+              if (wantShell !== s.shellVisible) {
+                api?.setOuterShellVisible(wantShell);
+              }
+              if (s.lastHandX !== null && s.lastHandY !== null) {
+                s.targetRotY += (hand.palmX - s.lastHandX) * 6.2;
+                s.targetRotX = THREE.MathUtils.clamp(
+                  s.targetRotX + (hand.palmY - s.lastHandY) * 4.0,
+                  -1.15,
+                  1.15
+                );
+              }
+            } else {
+              s.fistClearStreak = 0;
             }
           } else {
             s.fistClearStreak = 0;
@@ -506,7 +502,7 @@ export function BatteryGestureLab() {
             true,
             hand.isPinching || Boolean(s.heldMenuModel),
             s.heldMenuModel,
-            count === 1
+            count === 1 || hand.isPinching
           );
 
           s.lastHandX = hand.palmX;
@@ -628,7 +624,7 @@ export function BatteryGestureLab() {
     subjectGroup.position.set(0, 0.1, 0);
     scene.add(subjectGroup);
 
-    let activeBuilt: BuiltModelResult = buildBatteryModel();
+    let activeBuilt: BuiltModelResult | null = buildBatteryModel();
     let activeDefs: PartDef[] = getPartsForModel('battery');
     subjectGroup.add(activeBuilt.group);
 
@@ -642,11 +638,26 @@ export function BatteryGestureLab() {
 
     const setOuterShellVisible = (visible: boolean) => {
       stateRef.current.shellVisible = visible;
+      if (!activeBuilt) return;
       for (const id of activeBuilt.shellPartIds) {
         if (activeBuilt.partObjects[id]) {
           activeBuilt.partObjects[id].visible = visible;
         }
       }
+    };
+
+    const disposeCurrentActiveModel = () => {
+      subjectGroup.visible = false;
+      if (activeBuilt) {
+        subjectGroup.remove(activeBuilt.group);
+        activeBuilt.dispose();
+        activeBuilt = null;
+      }
+      while (subjectGroup.children.length > 0) {
+        const stray = subjectGroup.children[0];
+        subjectGroup.remove(stray);
+      }
+      subjectGroup.clear();
     };
 
     const applyMode = (nextMode: GestureMode) => {
@@ -702,24 +713,23 @@ export function BatteryGestureLab() {
       }
     };
 
-    // Executed atomically inside Three.js render loop during loading:
-    // hides stage group -> disposes previous model -> builds & attaches only the new model -> shows stage group
+    // Executed atomically inside Three.js render loop:
+    // strictly disposes the previous model and mounts ONLY ONE active model onto the stage
     const commitModelPlacement = (placement: PendingPlacement) => {
       const s = stateRef.current;
       const { modelId, clientX, clientY } = placement;
 
-      subjectGroup.visible = false;
+      disposeCurrentActiveModel();
 
-      subjectGroup.remove(activeBuilt.group);
-      activeBuilt.dispose();
-      subjectGroup.clear();
-
-      activeBuilt = buildModelById(modelId);
-      activeDefs = getPartsForModel(modelId);
-      for (const def of activeDefs) {
-        const obj = activeBuilt.partObjects[def.id];
+      const nextBuilt = buildModelById(modelId);
+      const nextDefs = getPartsForModel(modelId);
+      for (const def of nextDefs) {
+        const obj = nextBuilt.partObjects[def.id];
         if (obj) obj.position.set(...def.basePos);
       }
+
+      activeBuilt = nextBuilt;
+      activeDefs = nextDefs;
       subjectGroup.add(activeBuilt.group);
 
       s.activeModel = modelId;
@@ -874,17 +884,24 @@ export function BatteryGestureLab() {
       subjectGroup.rotation.x = THREE.MathUtils.damp(subjectGroup.rotation.x, s.targetRotX, 8.0, delta);
       subjectGroup.rotation.z = THREE.MathUtils.damp(subjectGroup.rotation.z, s.targetRotZ, 8.0, delta);
 
-      for (const def of activeDefs) {
-        const obj = activeBuilt.partObjects[def.id];
-        if (!obj) continue;
-        obj.position.set(
-          def.basePos[0] + def.explodeOffset[0] * s.currentExplode,
-          def.basePos[1] + def.explodeOffset[1] * s.currentExplode,
-          def.basePos[2] + def.explodeOffset[2] * s.currentExplode
-        );
+      if (activeBuilt) {
+        // Ensure strictly only ONE active model exists on stage at any frame
+        for (let i = subjectGroup.children.length - 1; i >= 0; i--) {
+          if (subjectGroup.children[i] !== activeBuilt.group) {
+            subjectGroup.remove(subjectGroup.children[i]);
+          }
+        }
+        for (const def of activeDefs) {
+          const obj = activeBuilt.partObjects[def.id];
+          if (!obj) continue;
+          obj.position.set(
+            def.basePos[0] + def.explodeOffset[0] * s.currentExplode,
+            def.basePos[1] + def.explodeOffset[1] * s.currentExplode,
+            def.basePos[2] + def.explodeOffset[2] * s.currentExplode
+          );
+        }
+        activeBuilt.updateDynamic(elapsed, s.currentExplode);
       }
-
-      activeBuilt.updateDynamic(elapsed, s.currentExplode);
 
       controls.update();
       renderer.render(scene, camera);
@@ -909,7 +926,7 @@ export function BatteryGestureLab() {
       controls.removeEventListener('end', onOrbitEnd);
       controls.dispose();
       envTarget.dispose();
-      activeBuilt.dispose();
+      disposeCurrentActiveModel();
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
