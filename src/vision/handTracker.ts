@@ -6,11 +6,13 @@ export type GestureType =
   | 'two_fingers'
   | 'three_fingers'
   | 'four_fingers'
-  | 'five_fingers';
+  | 'five_fingers'
+  | 'ten_fingers';
 
 export interface HandFrameResult {
   handDetected: boolean;
-  fingerCount: number;
+  handCount: number;
+  fingerCount: number; // 0..10 across up to 2 hands
   gesture: GestureType;
   isPinching: boolean;
   cursorX: number; // 0..1 mirrored viewport
@@ -44,6 +46,42 @@ function dist2d(a: NormalizedLandmark, b: NormalizedLandmark): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
+function analyzeSingleHand(lm: NormalizedLandmark[]): {
+  count: number;
+  openness: number;
+  palmSize: number;
+  pinchDist: number;
+} {
+  const wrist = lm[0];
+  const palmSize = Math.max(0.05, dist2d(wrist, lm[9]));
+
+  let count = 0;
+  const thumbReach = dist2d(lm[4], lm[17]);
+  const thumbInner = dist2d(lm[3], lm[17]);
+  const thumbSpread = dist2d(lm[4], lm[5]);
+  if (thumbReach > thumbInner * 1.07 && thumbSpread > palmSize * 0.32) {
+    count += 1;
+  }
+
+  for (const [tip, pip, mcp] of FINGER_TRIPLES) {
+    if (dist2d(lm[tip], wrist) > dist2d(lm[pip], wrist) * 1.09 && dist2d(lm[tip], lm[mcp]) > palmSize * 0.35) {
+      count += 1;
+    }
+  }
+
+  const avgTipDist =
+    (dist2d(lm[4], wrist) +
+      dist2d(lm[8], wrist) +
+      dist2d(lm[12], wrist) +
+      dist2d(lm[16], wrist) +
+      dist2d(lm[20], wrist)) /
+    (5 * palmSize);
+  const openness = Math.min(1, Math.max(0, (avgTipDist - 1.35) / 0.55));
+  const pinchDist = dist2d(lm[4], lm[8]);
+
+  return { count, openness, palmSize, pinchDist };
+}
+
 export class MediaPipeHandTracker {
   private landmarker: HandLandmarker | null = null;
   private vision: Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>> | null = null;
@@ -51,7 +89,7 @@ export class MediaPipeHandTracker {
   private lastVideoTime = -1;
   private lastDetectMs = 0;
   private fingerHistory: number[] = [];
-  private countsScratch = new Int32Array(6);
+  private countsScratch = new Int32Array(11);
   private smoothCursorX = 0.5;
   private smoothCursorY = 0.5;
   private hasSmoothCursor = false;
@@ -69,7 +107,7 @@ export class MediaPipeHandTracker {
           delegate: 'GPU'
         },
         runningMode: 'VIDEO',
-        numHands: 1,
+        numHands: 2,
         minHandDetectionConfidence: 0.55,
         minHandPresenceConfidence: 0.55,
         minTrackingConfidence: 0.55
@@ -82,7 +120,7 @@ export class MediaPipeHandTracker {
           delegate: 'CPU'
         },
         runningMode: 'VIDEO',
-        numHands: 1
+        numHands: 2
       });
       this.usingGpu = false;
     }
@@ -98,7 +136,7 @@ export class MediaPipeHandTracker {
         delegate: 'CPU'
       },
       runningMode: 'VIDEO',
-      numHands: 1
+      numHands: 2
     });
   }
 
@@ -124,16 +162,18 @@ export class MediaPipeHandTracker {
       void this.fallbackToCpu();
       return null;
     }
-    const lm = result.landmarks?.[0];
+
+    const hands = result.landmarks ?? [];
     const ctx = overlayCanvas.getContext('2d');
 
-    if (!lm) {
+    if (hands.length === 0) {
       if (ctx) ctx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
       this.fingerHistory = [];
       this.hasSmoothCursor = false;
       this.pinchState = false;
       return {
         handDetected: false,
+        handCount: 0,
         fingerCount: 0,
         gesture: 'none',
         isPinching: false,
@@ -146,27 +186,34 @@ export class MediaPipeHandTracker {
       };
     }
 
-    const wrist = lm[0];
-    const palmSize = Math.max(0.05, dist2d(wrist, lm[9]));
+    let rawTotalFingers = 0;
+    let avgOpenness = 0;
+    let primaryIdx = 0;
+    let bestCursorDist = Number.POSITIVE_INFINITY;
 
-    let rawCount = 0;
-    const thumbReach = dist2d(lm[4], lm[17]);
-    const thumbInner = dist2d(lm[3], lm[17]);
-    const thumbSpread = dist2d(lm[4], lm[5]);
-    if (thumbReach > thumbInner * 1.1 && thumbSpread > palmSize * 0.36) {
-      rawCount += 1;
-    }
+    const analyses = hands.map((lm, idx) => {
+      const a = analyzeSingleHand(lm);
+      rawTotalFingers += a.count;
+      avgOpenness += a.openness;
 
-    for (const [tip, pip, mcp] of FINGER_TRIPLES) {
-      if (dist2d(lm[tip], wrist) > dist2d(lm[pip], wrist) * 1.09 && dist2d(lm[tip], lm[mcp]) > palmSize * 0.36) {
-        rawCount += 1;
+      if (this.hasSmoothCursor && hands.length > 1) {
+        const cx = 1 - lm[8].x;
+        const cy = lm[8].y;
+        const d = Math.hypot(cx - this.smoothCursorX, cy - this.smoothCursorY);
+        if (d < bestCursorDist) {
+          bestCursorDist = d;
+          primaryIdx = idx;
+        }
       }
-    }
+      return a;
+    });
+    avgOpenness /= hands.length;
+    rawTotalFingers = Math.min(10, rawTotalFingers);
 
-    this.fingerHistory.push(rawCount);
+    this.fingerHistory.push(rawTotalFingers);
     if (this.fingerHistory.length > 5) this.fingerHistory.shift();
     this.countsScratch.fill(0);
-    let fingerCount = rawCount;
+    let fingerCount = rawTotalFingers;
     let bestFreq = 0;
     for (let i = 0; i < this.fingerHistory.length; i++) {
       const c = this.fingerHistory[i];
@@ -177,26 +224,24 @@ export class MediaPipeHandTracker {
       }
     }
 
-    const avgTipDist =
-      (dist2d(lm[4], wrist) +
-        dist2d(lm[8], wrist) +
-        dist2d(lm[12], wrist) +
-        dist2d(lm[16], wrist) +
-        dist2d(lm[20], wrist)) /
-      (5 * palmSize);
-    const handOpenness = Math.min(1, Math.max(0, (avgTipDist - 1.35) / 0.55));
+    const primaryLm = hands[primaryIdx];
+    const primaryAnalysis = analyses[primaryIdx];
 
-    const pinchDist = dist2d(lm[4], lm[8]);
-    if (this.pinchState) {
-      if (pinchDist > palmSize * 0.48) {
-        this.pinchState = false;
+    // Pinch is evaluated only when 1 hand is driving cursor/drag (prevents 10F accidental pinch)
+    if (hands.length === 1) {
+      if (this.pinchState) {
+        if (primaryAnalysis.pinchDist > primaryAnalysis.palmSize * 0.48) {
+          this.pinchState = false;
+        }
+      } else if (primaryAnalysis.pinchDist < primaryAnalysis.palmSize * 0.36) {
+        this.pinchState = true;
       }
-    } else if (pinchDist < palmSize * 0.36) {
-      this.pinchState = true;
+    } else {
+      this.pinchState = false;
     }
 
     if (ctx) {
-      this.drawSkeleton(ctx, overlayCanvas.width, overlayCanvas.height, lm, this.pinchState);
+      this.drawAllSkeletons(ctx, overlayCanvas.width, overlayCanvas.height, hands, this.pinchState, primaryIdx);
     }
 
     let gesture: GestureType = 'none';
@@ -205,15 +250,15 @@ export class MediaPipeHandTracker {
     else if (fingerCount === 3) gesture = 'three_fingers';
     else if (fingerCount === 4) gesture = 'four_fingers';
     else if (fingerCount === 5) gesture = 'five_fingers';
+    else if (fingerCount === 10) gesture = 'ten_fingers';
 
     const rawCursorX = this.pinchState
-      ? 1 - (lm[4].x + lm[8].x) * 0.5
-      : 1 - lm[8].x;
+      ? 1 - (primaryLm[4].x + primaryLm[8].x) * 0.5
+      : 1 - primaryLm[8].x;
     const rawCursorY = this.pinchState
-      ? (lm[4].y + lm[8].y) * 0.5
-      : lm[8].y;
+      ? (primaryLm[4].y + primaryLm[8].y) * 0.5
+      : primaryLm[8].y;
 
-    // Edge-padded mapping so the right-side menu & viewport corners are effortless to reach
     const mappedX = Math.min(1, Math.max(0, (rawCursorX - 0.06) / 0.88));
     const mappedY = Math.min(1, Math.max(0, (rawCursorY - 0.06) / 0.88));
 
@@ -227,12 +272,16 @@ export class MediaPipeHandTracker {
       this.smoothCursorY += (mappedY - this.smoothCursorY) * alpha;
     }
 
-    const palmX = 1 - lm[9].x;
-    const palmY = lm[9].y;
-    const handRoll = Math.atan2(lm[17].y - lm[5].y, 1 - lm[17].x - (1 - lm[5].x));
+    const palmX = 1 - primaryLm[9].x;
+    const palmY = primaryLm[9].y;
+    const handRoll = Math.atan2(
+      primaryLm[17].y - primaryLm[5].y,
+      1 - primaryLm[17].x - (1 - primaryLm[5].x)
+    );
 
     return {
       handDetected: true,
+      handCount: hands.length,
       fingerCount,
       gesture,
       isPinching: this.pinchState,
@@ -241,45 +290,49 @@ export class MediaPipeHandTracker {
       palmX,
       palmY,
       handRoll,
-      handOpenness
+      handOpenness: avgOpenness
     };
   }
 
-  private drawSkeleton(
+  private drawAllSkeletons(
     ctx: CanvasRenderingContext2D,
     width: number,
     height: number,
-    lm: NormalizedLandmark[],
-    isPinching: boolean
+    hands: NormalizedLandmark[][],
+    isPinching: boolean,
+    primaryIdx: number
   ): void {
     ctx.clearRect(0, 0, width, height);
 
-    ctx.strokeStyle = isPinching ? '#f59e0b' : '#38bdf8';
-    ctx.lineWidth = 2;
-    for (const [a, b] of HAND_CONNECTIONS) {
-      ctx.beginPath();
-      ctx.moveTo((1 - lm[a].x) * width, lm[a].y * height);
-      ctx.lineTo((1 - lm[b].x) * width, lm[b].y * height);
-      ctx.stroke();
-    }
-
-    for (let i = 0; i < lm.length; i++) {
-      const isTip = i === 4 || i === 8 || i === 12 || i === 16 || i === 20;
-      ctx.fillStyle = isPinching && (i === 4 || i === 8) ? '#fbbf24' : isTip ? '#f59e0b' : '#f8fafc';
-      ctx.beginPath();
-      ctx.arc((1 - lm[i].x) * width, lm[i].y * height, isTip ? 4 : 2.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    if (isPinching) {
-      const px = (1 - (lm[4].x + lm[8].x) * 0.5) * width;
-      const py = ((lm[4].y + lm[8].y) * 0.5) * height;
-      ctx.strokeStyle = '#fbbf24';
+    hands.forEach((lm, hIdx) => {
+      const activePinch = isPinching && hIdx === primaryIdx;
+      ctx.strokeStyle = activePinch ? '#f59e0b' : hands.length === 2 ? '#fbbf24' : '#38bdf8';
       ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(px, py, 8, 0, Math.PI * 2);
-      ctx.stroke();
-    }
+      for (const [a, b] of HAND_CONNECTIONS) {
+        ctx.beginPath();
+        ctx.moveTo((1 - lm[a].x) * width, lm[a].y * height);
+        ctx.lineTo((1 - lm[b].x) * width, lm[b].y * height);
+        ctx.stroke();
+      }
+
+      for (let i = 0; i < lm.length; i++) {
+        const isTip = i === 4 || i === 8 || i === 12 || i === 16 || i === 20;
+        ctx.fillStyle = activePinch && (i === 4 || i === 8) ? '#fbbf24' : isTip ? '#f59e0b' : '#f8fafc';
+        ctx.beginPath();
+        ctx.arc((1 - lm[i].x) * width, lm[i].y * height, isTip ? 4 : 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      if (activePinch) {
+        const px = (1 - (lm[4].x + lm[8].x) * 0.5) * width;
+        const py = ((lm[4].y + lm[8].y) * 0.5) * height;
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(px, py, 8, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    });
   }
 
   dispose(): void {
