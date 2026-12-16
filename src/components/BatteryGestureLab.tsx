@@ -514,6 +514,7 @@ function ModelLogoIcon({
 
 export function BatteryGestureLab() {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const canvasElRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const handCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const trackerRef = useRef<MediaPipeHandTracker | null>(null);
@@ -527,6 +528,7 @@ export function BatteryGestureLab() {
   const logoListRef = useRef<HTMLDivElement | null>(null);
 
   const dragActiveRef = useRef(false);
+  const droppedDuringDragRef = useRef(false);
   const suppressClickAfterDragRef = useRef(false);
 
   const [gpuGlassBlur, setGpuGlassBlur] = useState(true);
@@ -591,6 +593,7 @@ export function BatteryGestureLab() {
   });
 
   const sceneApiRef = useRef<{
+    dropModelOnCanvas: (placement: PendingPlacement) => boolean;
     queueModelPlacement: (placement: PendingPlacement) => void;
     applyMode: (nextMode: GestureMode) => void;
     setOuterShellVisible: (visible: boolean) => void;
@@ -599,6 +602,20 @@ export function BatteryGestureLab() {
     resetView: () => void;
     handleResize: () => void;
   } | null>(null);
+
+  const isInsideCanvasBoundary = useCallback((clientX: number, clientY: number): boolean => {
+    const el = canvasElRef.current ?? mountRef.current;
+    if (!el) return false;
+    const rect = el.getBoundingClientRect();
+    return (
+      rect.width > 0 &&
+      rect.height > 0 &&
+      clientX >= rect.left &&
+      clientX <= rect.right &&
+      clientY >= rect.top &&
+      clientY <= rect.bottom
+    );
+  }, []);
 
   const uiSyncRef = useRef({
     lastFingerCount: 0,
@@ -763,13 +780,7 @@ export function BatteryGestureLab() {
             setHoveredMenuModel(menuHit);
           }
 
-          const canvasRect = mountEl?.getBoundingClientRect();
-          const insideCanvas =
-            Boolean(canvasRect) &&
-            screenX >= (canvasRect as DOMRect).left &&
-            screenX <= (canvasRect as DOMRect).right &&
-            screenY >= (canvasRect as DOMRect).top &&
-            screenY <= (canvasRect as DOMRect).bottom;
+          const insideCanvas = isInsideCanvasBoundary(screenX, screenY);
 
           const pinchStarted = hand.isPinching && !s.prevPinching;
           const pinchReleased = !hand.isPinching && s.prevPinching;
@@ -788,24 +799,27 @@ export function BatteryGestureLab() {
             }
           }
 
-          // 2. While Pinching & Dragging Logo: Keep stage frozen until drag completes
+          // 2. While Pinching & Dragging Logo: Highlight canvas only when inside boundary;
+          // on release inside canvas boundary, immediately dispose old model and load new model
           if (s.heldMenuModel) {
             if (hand.isPinching) {
               s.isDragActive = true;
+              setIsDragOverStage(insideCanvas);
             } else if (pinchReleased) {
               const modelToPlace = s.heldMenuModel;
               s.heldMenuModel = null;
               s.heldByOneFinger = false;
               s.isDragActive = dragActiveRef.current;
+              setIsDragOverStage(false);
 
               if (insideCanvas) {
-                api?.queueModelPlacement({
+                api?.dropModelOnCanvas({
                   modelId: modelToPlace,
                   clientX: screenX,
                   clientY: screenY
                 });
               } else if (menuHit === modelToPlace) {
-                api?.queueModelPlacement({
+                api?.dropModelOnCanvas({
                   modelId: modelToPlace
                 });
               }
@@ -940,7 +954,7 @@ export function BatteryGestureLab() {
     };
 
     handLoopTimerRef.current = window.setTimeout(stepHandTracking, 38);
-  }, [stopHandLoop, syncCursorMeta, syncCursorPos]);
+  }, [isInsideCanvasBoundary, stopHandLoop, syncCursorMeta, syncCursorPos]);
 
   // =========================================================================
   // Dedicated Three.js Render Loop (Single Active Model + Disposal on Load)
@@ -986,6 +1000,7 @@ export function BatteryGestureLab() {
     renderer.setSize(stageWInit, stageHInit);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    canvasElRef.current = renderer.domElement;
     mountEl.appendChild(renderer.domElement);
 
     const onContextLost = (e: Event) => e.preventDefault();
@@ -1358,6 +1373,17 @@ export function BatteryGestureLab() {
       pendingPlacementRef.current = placement;
     };
 
+    const dropModelOnCanvas = (placement: PendingPlacement): boolean => {
+      if (typeof placement.clientX === 'number' && typeof placement.clientY === 'number') {
+        if (!isInsideCanvasBoundary(placement.clientX, placement.clientY)) {
+          return false;
+        }
+      }
+      pendingPlacementRef.current = null;
+      commitModelPlacement(placement);
+      return true;
+    };
+
     const resetView = () => {
       camera.position.set(4.8, 2.3, 6.2);
       controls.target.set(0, 0.15, 0);
@@ -1395,6 +1421,7 @@ export function BatteryGestureLab() {
     };
 
     sceneApiRef.current = {
+      dropModelOnCanvas,
       queueModelPlacement,
       applyMode,
       setOuterShellVisible,
@@ -1634,11 +1661,14 @@ export function BatteryGestureLab() {
       bloomPass.dispose();
       composer.dispose();
       renderer.dispose();
+      if (canvasElRef.current === renderer.domElement) {
+        canvasElRef.current = null;
+      }
       if (renderer.domElement.parentElement === mountEl) {
         mountEl.removeChild(renderer.domElement);
       }
     };
-  }, [stopHandLoop]);
+  }, [isInsideCanvasBoundary, stopHandLoop]);
 
   const stopCamera = useCallback(() => {
     stateRef.current.cameraActive = false;
@@ -1776,8 +1806,9 @@ export function BatteryGestureLab() {
       <main
         onDragOver={(e) => {
           e.preventDefault();
-          e.dataTransfer.dropEffect = 'copy';
-          if (!isDragOverStage) setIsDragOverStage(true);
+          const inside = isInsideCanvasBoundary(e.clientX, e.clientY);
+          e.dataTransfer.dropEffect = inside ? 'copy' : 'none';
+          if (isDragOverStage !== inside) setIsDragOverStage(inside);
         }}
         onDragLeave={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
@@ -1797,9 +1828,11 @@ export function BatteryGestureLab() {
           const dropped = e.dataTransfer.getData('text/model-id');
           const targetId = isValidModelId(dropped) ? dropped : draggingModelId;
           setDraggingModelId(null);
-          if (targetId) {
+
+          if (targetId && isInsideCanvasBoundary(e.clientX, e.clientY)) {
+            droppedDuringDragRef.current = true;
             soundEngineRef.current?.unlock();
-            sceneApiRef.current?.queueModelPlacement({
+            sceneApiRef.current?.dropModelOnCanvas({
               modelId: targetId,
               clientX: e.clientX,
               clientY: e.clientY
@@ -1984,13 +2017,16 @@ export function BatteryGestureLab() {
                   title={item.title}
                   onDragStart={(e) => {
                     soundEngineRef.current?.unlock();
+                    droppedDuringDragRef.current = false;
                     dragActiveRef.current = true;
                     stateRef.current.isDragActive = true;
                     setDraggingModelId(item.id);
                     e.dataTransfer.setData('text/model-id', item.id);
                     e.dataTransfer.effectAllowed = 'copy';
                   }}
-                  onDragEnd={() => {
+                  onDragEnd={(e) => {
+                    const wasDropped = droppedDuringDragRef.current;
+                    droppedDuringDragRef.current = false;
                     dragActiveRef.current = false;
                     stateRef.current.isDragActive = false;
                     setIsDragOverStage(false);
@@ -1999,11 +2035,25 @@ export function BatteryGestureLab() {
                     window.setTimeout(() => {
                       suppressClickAfterDragRef.current = false;
                     }, 120);
+
+                    if (
+                      !wasDropped &&
+                      e.clientX > 0 &&
+                      e.clientY > 0 &&
+                      isInsideCanvasBoundary(e.clientX, e.clientY)
+                    ) {
+                      soundEngineRef.current?.unlock();
+                      sceneApiRef.current?.dropModelOnCanvas({
+                        modelId: item.id,
+                        clientX: e.clientX,
+                        clientY: e.clientY
+                      });
+                    }
                   }}
                   onClick={() => {
                     if (dragActiveRef.current || suppressClickAfterDragRef.current) return;
                     soundEngineRef.current?.unlock();
-                    sceneApiRef.current?.queueModelPlacement({
+                    sceneApiRef.current?.dropModelOnCanvas({
                       modelId: item.id
                     });
                   }}
