@@ -7,6 +7,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { type HandFrameResult, MediaPipeHandTracker } from '../vision/handTracker';
+import { ModelSoundEngine } from '../audio/modelSoundEngine';
 import {
   buildAirPurifierModel,
   buildBatteryModel,
@@ -516,6 +517,7 @@ export function BatteryGestureLab() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const handCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const trackerRef = useRef<MediaPipeHandTracker | null>(null);
+  const soundEngineRef = useRef<ModelSoundEngine | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const cursorElRef = useRef<HTMLDivElement | null>(null);
   const latestHandRef = useRef<HandFrameResult | null>(null);
@@ -949,6 +951,8 @@ export function BatteryGestureLab() {
 
     const tracker = new MediaPipeHandTracker();
     trackerRef.current = tracker;
+    const soundEngine = new ModelSoundEngine();
+    soundEngineRef.current = soundEngine;
 
     const isSoftwareGl = (() => {
       try {
@@ -1165,10 +1169,19 @@ export function BatteryGestureLab() {
       }
     };
 
-    const setLightActive = (active: boolean, fromTenFingers = false) => {
+    const setLightActive = (active: boolean, fromTenFingers = false, silent = false) => {
       // Lighting switch turns ON strictly when 10-finger gesture is recognized
       if (active && !fromTenFingers) return;
+      const prevActive = stateRef.current.lightOn;
       stateRef.current.lightOn = active;
+      if (!silent && prevActive !== active) {
+        soundEngine.unlock();
+        soundEngine.emit({
+          type: 'activate',
+          modelId: stateRef.current.activeModel,
+          active
+        });
+      }
     };
 
     const selectPart = (partId: string | null) => {
@@ -1201,6 +1214,7 @@ export function BatteryGestureLab() {
     };
 
     const disposeCurrentActiveModel = () => {
+      soundEngine.emit({ type: 'dispose' });
       subjectGroup.visible = false;
       if (activeBuilt) {
         subjectGroup.remove(activeBuilt.group);
@@ -1215,7 +1229,16 @@ export function BatteryGestureLab() {
 
     const applyMode = (nextMode: GestureMode) => {
       const s = stateRef.current;
+      const prevExploded = s.mode === 'explode';
+      const nextExploded = nextMode === 'explode';
       s.mode = nextMode;
+      if (prevExploded !== nextExploded) {
+        soundEngine.emit({
+          type: 'explode',
+          modelId: s.activeModel,
+          exploded: nextExploded
+        });
+      }
 
       if (nextMode === 'standby') {
         s.isGrabbing = false;
@@ -1300,7 +1323,7 @@ export function BatteryGestureLab() {
       }
 
       setOuterShellVisible(true);
-      setLightActive(false);
+      setLightActive(false, false, true);
       s.currentExplode = 0;
       s.targetExplode = 0;
       s.targetScale = 1.0;
@@ -1325,6 +1348,9 @@ export function BatteryGestureLab() {
       subjectGroup.position.set(s.currentPosX, s.currentPosY, s.currentPosZ);
       subjectGroup.scale.setScalar(s.currentScale);
       subjectGroup.visible = true;
+
+      soundEngine.unlock();
+      soundEngine.emit({ type: 'enter', modelId });
     };
 
     const queueModelPlacement = (placement: PendingPlacement) => {
@@ -1584,6 +1610,8 @@ export function BatteryGestureLab() {
       controls.dispose();
       envTarget.dispose();
       disposeCurrentActiveModel();
+      soundEngine.dispose();
+      soundEngineRef.current = null;
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
@@ -1770,6 +1798,7 @@ export function BatteryGestureLab() {
           const targetId = isValidModelId(dropped) ? dropped : draggingModelId;
           setDraggingModelId(null);
           if (targetId) {
+            soundEngineRef.current?.unlock();
             sceneApiRef.current?.queueModelPlacement({
               modelId: targetId,
               clientX: e.clientX,
@@ -1842,6 +1871,7 @@ export function BatteryGestureLab() {
           <button
             type="button"
             onClick={() => {
+              soundEngineRef.current?.unlock();
               if (cameraActive) {
                 stopCamera();
               } else {
@@ -1905,7 +1935,10 @@ export function BatteryGestureLab() {
             {!cameraActive && (
               <button
                 type="button"
-                onClick={() => void startCamera()}
+                onClick={() => {
+                  soundEngineRef.current?.unlock();
+                  void startCamera();
+                }}
                 className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-slate-300 hover:text-white bg-black/35 hover:bg-black/20 transition-colors cursor-pointer"
               >
                 <svg
@@ -1950,6 +1983,7 @@ export function BatteryGestureLab() {
                   aria-label={item.title}
                   title={item.title}
                   onDragStart={(e) => {
+                    soundEngineRef.current?.unlock();
                     dragActiveRef.current = true;
                     stateRef.current.isDragActive = true;
                     setDraggingModelId(item.id);
@@ -1968,6 +2002,7 @@ export function BatteryGestureLab() {
                   }}
                   onClick={() => {
                     if (dragActiveRef.current || suppressClickAfterDragRef.current) return;
+                    soundEngineRef.current?.unlock();
                     sceneApiRef.current?.queueModelPlacement({
                       modelId: item.id
                     });
