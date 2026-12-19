@@ -743,6 +743,14 @@ export class ModelSoundEngine extends EventTarget {
         this.playToneSweep(s, false, 'sine', 128, 52, 0.13, 0.18);
         this.playToneSweep(s, false, 'sine', 520, 780, 0.09, 0.07, 0.04);
         break;
+      case 'boyGirl':
+      case 'boy':
+      case 'girl':
+        // Soft footsteps + warm breath whoosh
+        this.playLowpassNoiseBurst(s, false, this.pinkNoiseBuf, 260, 0.11, 0.16);
+        this.playToneSweep(s, false, 'sine', modelId === 'girl' ? 280 : 196, modelId === 'girl' ? 370 : 262, 0.16, 0.07, 0.04);
+        this.playLowpassNoiseBurst(s, false, this.pinkNoiseBuf, 220, 0.1, 0.12, 0.12);
+        break;
     }
   }
 
@@ -958,6 +966,25 @@ export class ModelSoundEngine extends EventTarget {
         this.startContinuousToneLoop(s, 'sine', 64, 118, 0.65, 0.035);
         break;
       }
+
+      case 'boyGirl':
+      case 'boy':
+      case 'girl': {
+        // Realistic rhythmic lub-dub heartbeat loop + gentle soft breath air
+        const playHeartbeat = () => {
+          if (!s.isActive) return;
+          // Lub
+          this.playToneSweep(s, true, 'sine', 96, 44, 0.12, 0.34);
+          this.playLowpassNoiseBurst(s, true, this.pinkNoiseBuf, 140, 0.09, 0.12);
+          // Dub
+          this.playToneSweep(s, true, 'sine', 82, 38, 0.095, 0.24, 0.19);
+        };
+        playHeartbeat();
+        const hbId = window.setInterval(playHeartbeat, 840);
+        s.loopTimers.add(hbId);
+        this.startContinuousNoiseLoop(s, this.pinkNoiseBuf, 'bandpass', 380, 0.7, 0.045, 0.6, 0.28, 90);
+        break;
+      }
     }
   }
 
@@ -1014,6 +1041,12 @@ export class ModelSoundEngine extends EventTarget {
         break;
       case 'router':
         this.playToneSweep(s, false, 'sine', 880, 520, 0.14, 0.07);
+        break;
+      case 'boyGirl':
+      case 'boy':
+      case 'girl':
+        this.playToneSweep(s, false, 'sine', 240, 140, 0.22, 0.08);
+        this.playLowpassNoiseBurst(s, false, this.pinkNoiseBuf, 280, 0.22, 0.08);
         break;
     }
   }

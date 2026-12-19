@@ -27,6 +27,11 @@ import {
   type ModelId,
   type PartDef
 } from '../three/batteryAndRouterModels';
+import {
+  buildBoyGirlModel,
+  buildBoyModel,
+  buildGirlModel
+} from '../three/humanBodyModels';
 
 type GestureMode = 'summon' | 'rotate' | 'explode' | 'standby';
 
@@ -51,6 +56,24 @@ interface PendingPlacement {
 }
 
 const MODEL_MENU: ModelMenuMeta[] = [
+  {
+    id: 'boyGirl',
+    title: 'Male & Female Human Anatomy (केटा र केटी शरीर रचना)',
+    defaultRotX: 0.04,
+    defaultRotY: 0.56
+  },
+  {
+    id: 'boy',
+    title: 'Male Human Anatomy (केटाको शरीर रचना)',
+    defaultRotX: 0.04,
+    defaultRotY: 0.52
+  },
+  {
+    id: 'girl',
+    title: 'Female Human Anatomy (केटीको शरीर रचना)',
+    defaultRotX: 0.04,
+    defaultRotY: 0.52
+  },
   {
     id: 'battery',
     title: '21700 Li-Ion Battery (ब्याट्री)',
@@ -132,6 +155,9 @@ const MODEL_MENU: ModelMenuMeta[] = [
 ];
 
 function buildModelById(modelId: ModelId): BuiltModelResult {
+  if (modelId === 'boyGirl') return buildBoyGirlModel();
+  if (modelId === 'boy') return buildBoyModel();
+  if (modelId === 'girl') return buildGirlModel();
   if (modelId === 'riceCooker') return buildRiceCookerModel();
   if (modelId === 'fan') return buildFanModel();
   if (modelId === 'smartBulb') return buildSmartBulbModel();
@@ -149,6 +175,9 @@ function buildModelById(modelId: ModelId): BuiltModelResult {
 
 function isValidModelId(value: string): value is ModelId {
   return (
+    value === 'boyGirl' ||
+    value === 'boy' ||
+    value === 'girl' ||
     value === 'riceCooker' ||
     value === 'fan' ||
     value === 'smartBulb' ||
@@ -192,6 +221,75 @@ function ModelLogoIcon({
   active: boolean;
   sizeClass?: string;
 }) {
+  if (id === 'boyGirl') {
+    return (
+      <svg viewBox="0 0 40 40" className={`${sizeClass} shrink-0`} fill="none" aria-hidden="true">
+        {/* Male écorché silhouette + spine/heart */}
+        <circle cx="13" cy="8.8" r="3.2" stroke={active ? '#ef4444' : '#f87171'} strokeWidth="1.9" />
+        <path
+          d="M8.5 18.5C8.5 15 10.6 13.5 13 13.5C15.4 13.5 17.5 15 17.5 18.5V25H15.5V34H10.5V25H8.5V18.5Z"
+          stroke={active ? '#f87171' : 'currentColor'}
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+        />
+        <path d="M13 12V24M10.5 16.5H15.5" stroke="#facc15" strokeWidth="1.2" strokeLinecap="round" />
+        {/* Female écorché silhouette + wider pelvis + spine */}
+        <circle cx="27" cy="9.2" r="3.1" stroke={active ? '#f43f5e' : '#fda4af'} strokeWidth="1.9" />
+        <path
+          d="M23.6 13.8H30.4L31.4 19L29.6 21.5L31.6 26H29.4V34H24.6V26H22.4L24.4 21.5L22.6 19L23.6 13.8Z"
+          stroke={active ? '#fda4af' : 'currentColor'}
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+        />
+        <path d="M27 12.3V24.5M24.8 16.8H29.2" stroke="#facc15" strokeWidth="1.2" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (id === 'boy') {
+    return (
+      <svg viewBox="0 0 40 40" className={`${sizeClass} shrink-0`} fill="none" aria-hidden="true">
+        <circle cx="20" cy="8.2" r="4" stroke={active ? '#ef4444' : '#f87171'} strokeWidth="2" />
+        <path
+          d="M12 19C12 15.2 15.2 13.5 20 13.5C24.8 13.5 28 15.2 28 19V25.5H24.8V35.2H15.2V25.5H12V19Z"
+          stroke={active ? '#f87171' : 'currentColor'}
+          strokeWidth="2"
+          strokeLinejoin="round"
+        />
+        {/* Golden CNS spine & brachial nerves */}
+        <path
+          d="M20 12.2V27.5M14.5 17.5L20 15.5L25.5 17.5M16.5 21.5H23.5"
+          stroke="#facc15"
+          strokeWidth="1.4"
+          strokeLinecap="round"
+        />
+        <circle cx="21.4" cy="19.2" r="1.7" fill="#ef4444" />
+      </svg>
+    );
+  }
+
+  if (id === 'girl') {
+    return (
+      <svg viewBox="0 0 40 40" className={`${sizeClass} shrink-0`} fill="none" aria-hidden="true">
+        <circle cx="20" cy="8.6" r="3.9" stroke={active ? '#f43f5e' : '#fda4af'} strokeWidth="2" />
+        <path
+          d="M14.8 14H25.2L26.8 19.2L24.2 22L27 26.8H24.2V35.2H15.8V26.8H13L15.8 22L13.2 19.2L14.8 14Z"
+          stroke={active ? '#fda4af' : 'currentColor'}
+          strokeWidth="2"
+          strokeLinejoin="round"
+        />
+        {/* Golden CNS spine & peripheral nerves */}
+        <path
+          d="M20 12.5V27.5M15.4 17.6L20 15.8L24.6 17.6M16.8 21.8H23.2"
+          stroke="#facc15"
+          strokeWidth="1.4"
+          strokeLinecap="round"
+        />
+        <circle cx="21.3" cy="19.3" r="1.7" fill="#ef4444" />
+      </svg>
+    );
+  }
+
   if (id === 'riceCooker') {
     return (
       <svg viewBox="0 0 40 40" className={`${sizeClass} shrink-0`} fill="none" aria-hidden="true">
@@ -535,7 +633,7 @@ export function BatteryGestureLab() {
   const [cameraActive, setCameraActive] = useState(false);
   const [fingerCount, setFingerCount] = useState(0);
   const [isTwoFingerScrolling, setIsTwoFingerScrolling] = useState(false);
-  const [activeModel, setActiveModel] = useState<ModelId>('battery');
+  const [activeModel, setActiveModel] = useState<ModelId>('boyGirl');
   const [hoveredMenuModel, setHoveredMenuModel] = useState<ModelId | null>(null);
   const [heldMenuModel, setHeldMenuModel] = useState<ModelId | null>(null);
   const [draggingModelId, setDraggingModelId] = useState<ModelId | null>(null);
@@ -555,7 +653,7 @@ export function BatteryGestureLab() {
   });
 
   const stateRef = useRef({
-    activeModel: 'battery' as ModelId,
+    activeModel: 'boyGirl' as ModelId,
     heldMenuModel: null as ModelId | null,
     heldByOneFinger: false,
     oneFingerHoverId: null as ModelId | null,
@@ -579,8 +677,8 @@ export function BatteryGestureLab() {
     currentPosY: 0.1,
     targetPosZ: 0,
     currentPosZ: 0,
-    targetRotX: 0.14,
-    targetRotY: 0.4,
+    targetRotX: 0.04,
+    targetRotY: 0.56,
     targetRotZ: 0,
     shellVisible: true,
     isGrabbing: false,
@@ -852,12 +950,20 @@ export function BatteryGestureLab() {
               }
 
               if (count === 2 && hand.handCount === 1) {
-                // 2 Open Fingers: Scroll Logo Grid Below Camera
-                s.fistClearStreak = 0;
-                if (s.mode !== 'summon') api?.applyMode('summon');
                 const logoListEl = logoListRef.current;
-                if (logoListEl) {
+                const overLogoMenu =
+                  Boolean(listRect) &&
+                  screenX >= (listRect as DOMRect).left &&
+                  screenX <= (listRect as DOMRect).right &&
+                  screenY >= (listRect as DOMRect).top &&
+                  screenY <= (listRect as DOMRect).bottom;
+
+                s.fistClearStreak = 0;
+                if (overLogoMenu && logoListEl) {
+                  // 2 Open Fingers over menu: Scroll Logo Grid
                   scrollingLogosNow = true;
+                  s.isGrabbing = false;
+                  if (s.mode !== 'summon') api?.applyMode('summon');
                   if (s.lastScrollY !== null) {
                     const dy = hand.cursorY - s.lastScrollY;
                     if (Math.abs(dy) > 0.0018) {
@@ -865,9 +971,21 @@ export function BatteryGestureLab() {
                     }
                   }
                   s.lastScrollY = hand.cursorY;
+                } else {
+                  // 2 Open Fingers over stage: Drag / Move Active 3D Model smoothly
+                  s.lastScrollY = null;
+                  s.isGrabbing = true;
+                  if (s.mode === 'standby') api?.applyMode('summon');
+                  if (s.lastHandX !== null && s.lastHandY !== null) {
+                    const dx = hand.palmX - s.lastHandX;
+                    const dy = hand.palmY - s.lastHandY;
+                    s.targetPosX = THREE.MathUtils.clamp(s.targetPosX + dx * 6.8, -3.2, 3.2);
+                    s.targetPosY = THREE.MathUtils.clamp(s.targetPosY - dy * 5.2, -1.25, 1.8);
+                  }
                 }
               } else {
                 s.lastScrollY = null;
+                s.isGrabbing = false;
 
                 if (count === 0) {
                   s.fistClearStreak += 1;
@@ -1157,9 +1275,10 @@ export function BatteryGestureLab() {
     subjectGroup.position.set(0, 0.1, 0);
     scene.add(subjectGroup);
 
-    let activeBuilt: BuiltModelResult | null = buildBatteryModel();
-    let activeDefs: PartDef[] = getPartsForModel('battery');
+    let activeBuilt: BuiltModelResult | null = buildBoyGirlModel();
+    let activeDefs: PartDef[] = getPartsForModel('boyGirl');
     enableModelShadows(activeBuilt.group);
+    subjectGroup.rotation.set(0.04, 0.56, 0);
     subjectGroup.add(activeBuilt.group);
 
     const clickRaycaster = new THREE.Raycaster();
@@ -1853,7 +1972,7 @@ export function BatteryGestureLab() {
               type="button"
               onClick={() => sceneApiRef.current?.selectPart(chip.id)}
               style={{ left: `${chip.x}px`, top: `${chip.y}px` }}
-              className={`absolute -translate-x-1/2 -translate-y-1/2 pointer-events-auto px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap border transition-colors ring-1 ring-inset ring-white/10 shadow-[0_8px_24px_rgba(0,0,0,0.5)] ${
+              className={`absolute -translate-x-1/2 -translate-y-1/2 pointer-events-auto px-2 py-0.5 rounded-lg text-[10px] font-semibold whitespace-nowrap border transition-colors ring-1 ring-inset ring-white/10 shadow-[0_8px_24px_rgba(0,0,0,0.5)] ${
                 gpuGlassBlur ? 'backdrop-blur-md' : ''
               } ${
                 selectedPartId === chip.id

@@ -1,6 +1,10 @@
 import * as THREE from 'three';
+import { BOY_GIRL_PARTS, BOY_PARTS, GIRL_PARTS } from './humanBodyModels';
 
 export type ModelId =
+  | 'boyGirl'
+  | 'boy'
+  | 'girl'
   | 'battery'
   | 'router'
   | 'motor'
@@ -1015,6 +1019,9 @@ export const AIR_PURIFIER_PARTS: PartDef[] = [
 ];
 
 export function getPartsForModel(modelId: ModelId): PartDef[] {
+  if (modelId === 'boyGirl') return BOY_GIRL_PARTS;
+  if (modelId === 'boy') return BOY_PARTS;
+  if (modelId === 'girl') return GIRL_PARTS;
   if (modelId === 'router') return ROUTER_PARTS;
   if (modelId === 'motor') return MOTOR_PARTS;
   if (modelId === 'generator') return GENERATOR_PARTS;
